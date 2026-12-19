@@ -1,6 +1,6 @@
 // Network first, cache as fallback: online users always get the latest version,
 // offline users get the last copy they opened.
-const CACHE = 'metadata-stripper-v2';
+const CACHE = 'metadata-stripper-v3';
 const CORE = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -22,8 +22,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(event.request, copy));
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(event.request, copy));
+        }
         return res;
       })
       .catch(() => caches.match(event.request))

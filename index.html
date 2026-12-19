@@ -1,10 +1,13 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <meta name="theme-color" content="#0b5f7a">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;650&family=Roboto+Mono:wght@500;600&display=swap">
 <title>Métadonnées Photo</title>
 <style>
 /* One page, two tools: "Extraire" (read every metadata block) and "Supprimer" (write a clean copy). */
@@ -380,6 +383,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 .logList li.empty { color: var(--muted); border-top: 0; }
 .logList .when { color: var(--muted); font-size: 12px; }
 </style>
+</head>
+<body>
 
 <div class="wrap">
   <h1>Métadonnées Photo</h1>
@@ -459,7 +464,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           <button class="btn ghost" id="zoneApply" type="button">Appliquer les zones</button>
         </div>
       </fieldset>
-      <label class="check"><input id="keepExif" type="checkbox"> Garder la date et l’appareil, retirer seulement la position GPS (JPEG)</label>
+      <label class="check"><input id="keepExif" type="checkbox"> Garder la date, le fabricant et le modèle, retirer GPS et données privées (JPEG)</label>
       <div class="actions">
         <a class="btn" id="download" href="#" download>Télécharger la copie propre</a>
         <div class="namebox"><input id="outBase" type="text" maxlength="100" aria-label="Nom du fichier"><span class="name" id="outExt"></span></div>
@@ -643,8 +648,22 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   /* ---------- HEIC: converted to JPEG in the browser before any other step ---------- */
 
   const HEIC_URL = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+  const HEIC_SRI = 'sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL';
+  const MAX_FILE_BYTES = 50 * 1024 * 1024;
+  const MAX_PIXELS = 60000000;
   let heicLoading = null;
   const isHeic = (file) => /heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name);
+
+  function checkFileSize(file) {
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error('fichier trop volumineux (max ' + Math.round(MAX_FILE_BYTES / 1024 / 1024) + ' Mo)');
+    }
+  }
+  function checkImagePixels(w, h) {
+    if (!w || !h || w * h > MAX_PIXELS) {
+      throw new Error('dimensions d’image excessives (max 60 MP)');
+    }
+  }
 
   // The converter (about 1.3 MB) is only downloaded when a HEIC file is actually chosen.
   function loadHeic() {
@@ -653,6 +672,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       heicLoading = new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.src = HEIC_URL;
+        s.integrity = HEIC_SRI;
+        s.crossOrigin = 'anonymous';
         s.async = true;
         s.onload = () => resolve(window.heic2any);
         s.onerror = () => { heicLoading = null; reject(new Error('convertisseur HEIC indisponible, vérifiez la connexion')); };
@@ -663,11 +684,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   }
 
   async function prepareFile(file) {
+    checkFileSize(file);
     if (!isHeic(file)) return file;
     const convert = await loadHeic();
     const out = await convert({ blob: file, toType: 'image/jpeg', quality: 0.92 });
     const blob = Array.isArray(out) ? out[0] : out;
-    return new File([blob], file.name.replace(/\.(heic|heif)$/i, '') + '.jpg', { type: 'image/jpeg' });
+    const converted = new File([blob], file.name.replace(/\.(heic|heif)$/i, '') + '.jpg', { type: 'image/jpeg' });
+    checkFileSize(converted);
+    return converted;
   }
 
   /* ---------- EXIF / TIFF ---------- */
@@ -839,11 +863,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
   function readXmp(d, rows, blocks) {
     const text = utf8(d);
+    const scanText = text.length > 200000 ? text.slice(0, 200000) : text;
     blocks.push({ title: 'XMP brut (' + text.length + ' caractères)', text: text });
     const re = /([A-Za-z][\w.-]*:[A-Za-z][\w.-]*)(?:="([^"]*)"|>([^<]+)<)/g;
     const seen = new Set();
     let m;
-    while ((m = re.exec(text)) && seen.size < 200) {
+    while ((m = re.exec(scanText)) && seen.size < 200) {
       const k = m[1];
       const v = (m[2] || m[3] || '').trim();
       if (!v || seen.has(k) || /^(xmlns|rdf|x):/.test(k)) continue;
@@ -1167,6 +1192,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       drawZonePreview();
       const w = img.naturalWidth;
       const h = img.naturalHeight;
+      checkImagePixels(w, h);
 
       // Redrawing on a canvas keeps only the pixels: EXIF, XMP, IPTC and comments are dropped.
       // Browsers apply EXIF orientation while drawing, so the picture stays upright.
@@ -1256,10 +1282,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     return null;
   }
 
-  // Copies the raw entries of IFD0 and the Exif sub-directory, without the GPS
-  // pointer and without the thumbnail (IFD1), which can show the place too.
+  // Keeps ONLY a strict whitelist of non-identifying date and device tags (IFD0 + Exif).
+  // Drops GPS, MakerNote, serial numbers, owner, comments, orientation and thumbnail (IFD1).
+  // Only ASCII (type 2) and ExifVersion bytes (type 7) are copied, so MM/II endianness is safe.
   function rawExifWithoutGps(t) {
-    const le = String.fromCharCode(t[0], t[1]) === 'II';
+    if (!t || t.length < 8) return { ifd0: [], exif: [] };
+    const hdr = String.fromCharCode(t[0], t[1]);
+    if (hdr !== 'II' && hdr !== 'MM') return { ifd0: [], exif: [] };
+    const le = hdr === 'II';
     const dv = new DataView(t.buffer, t.byteOffset, t.byteLength);
     const u16 = (o) => dv.getUint16(o, le);
     const u32 = (o) => dv.getUint32(o, le);
@@ -1281,12 +1311,16 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     };
     const pointer = (list, tag) => {
       const e = list.find((x) => x.tag === tag);
-      return e ? new DataView(e.bytes.buffer, e.bytes.byteOffset, 4).getUint32(0, le) : 0;
+      return e && e.bytes.length >= 4 ? new DataView(e.bytes.buffer, e.bytes.byteOffset, 4).getUint32(0, le) : 0;
     };
-    const ifd0 = readRaw(u32(4));
-    const exif = readRaw(pointer(ifd0, 0x8769));
-    const keep = (list) => list.filter((e) => e.tag !== 0x8769 && e.tag !== 0x8825);
-    return { ifd0: keep(ifd0), exif: keep(exif) };
+    const ifd0Raw = readRaw(u32(4));
+    const exifRaw = readRaw(pointer(ifd0Raw, 0x8769));
+    const ALLOW_IFD0 = new Set([0x010F, 0x0110, 0x0132]); // Make, Model, DateTime
+    const ALLOW_EXIF = new Set([0x9000, 0x9003, 0x9004]); // ExifVersion, DateTimeOriginal, CreateDate
+    const filterAllow = (list, allow) => list.filter((e) =>
+      allow.has(e.tag) && (e.type === 2 || (e.tag === 0x9000 && e.type === 7))
+    );
+    return { ifd0: filterAllow(ifd0Raw, ALLOW_IFD0), exif: filterAllow(exifRaw, ALLOW_EXIF) };
   }
 
   /* ---------- Zones to pixelate (Supprimer tab) ---------- */
@@ -1808,6 +1842,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       const img = new Image();
       img.src = track(addSource.file);
       await img.decode();
+      checkImagePixels(img.naturalWidth, img.naturalHeight);
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
@@ -1847,7 +1882,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         action: 'Ajout de métadonnées',
         fichier: addSource.file.name,
         detail: 'Copie ' + suggestName(parsed.f, base) + (isPng ? '.png' : '.jpg') + ' · SHA-256 ' + outHash + ' · date ' + (parsed.f.dt || '—') +
-          ' · position ' + (parsed.f.lat !== undefined ? parsed.f.lat + ', ' + parsed.f.lon : '—') +
+          ' · position ' + (parsed.f.lat !== undefined ? 'GPS écrite' : '—') +
           (parsed.f.stamp ? ' · bandeau incrusté' : '')
       });
     } catch (err) {
@@ -1977,3 +2012,5 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   }
 })();
 </script>
+</body>
+</html>
