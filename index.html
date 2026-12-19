@@ -375,6 +375,128 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 .range-row output { min-width: 46px; text-align: right; font-family: var(--mono); font-size: 13px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .logList li { border-top-color: var(--line); }
 
+/* Add panel: multi-photo strip, crop tool, batch results */
+.thumb-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.thumb-item {
+  position: relative;
+  width: 96px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 5px;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  font: inherit;
+  color: var(--fg);
+}
+.thumb-item[aria-current="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.thumb-item img {
+  width: 100%;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--bg);
+  display: block;
+}
+.thumb-item .t-name {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thumb-item .t-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+.thumb-item .t-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.thumb-item .t-del:hover { background: #a82020; }
+.crop-wrap { grid-column: 1 / -1; display: grid; gap: 10px; }
+.crop-canvas {
+  display: block;
+  width: 100%;
+  max-width: 520px;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.ratio-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ratio-btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ratio-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.batch-results { display: grid; gap: 16px; margin-top: 16px; }
+.batch-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+.batch-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.batch-card-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
@@ -476,19 +598,45 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   <!-- ADD -->
   <section class="panel" id="panel-add" role="tabpanel" aria-labelledby="tab-add" hidden>
     <h2 class="sec">Ajouter des métadonnées</h2>
-    <p class="panel-lede">Écrit vos valeurs (date, heure, position, appareil, auteur) dans une copie de la photo. Les anciennes métadonnées sont retirées. L'original n'est pas modifié. JPEG ou PNG.</p>
+    <p class="panel-lede">Importez une ou plusieurs photos, rognez-les si besoin, puis écrivez vos valeurs (date, heure, position, appareil, auteur) et le bandeau horodaté dans des copies propres. Les originaux ne sont pas modifiés. JPEG, PNG ou HEIC.</p>
 
     <div class="drop" id="dropAdd">
-      <p>Glissez une photo JPEG ici, ou choisissez-la.</p>
-      <button class="btn" id="pickAdd" type="button">Choisir une image</button>
-      <input id="fileAdd" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif">
+      <p>Glissez une ou plusieurs photos ici, ou choisissez-les.</p>
+      <button class="btn" id="pickAdd" type="button">Choisir des images</button>
+      <input id="fileAdd" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" multiple>
     </div>
 
     <div class="notice" id="errorAdd" hidden></div>
 
+    <div id="addQueue" hidden>
+      <div class="actions" style="margin-top:14px">
+        <span class="count" id="addQueueCount">0 photo</span>
+        <button class="btn ghost" id="addClearAll" type="button">Tout retirer</button>
+      </div>
+      <div class="thumb-strip" id="addThumbStrip" role="list" aria-label="Photos sélectionnées"></div>
+    </div>
     <p class="fileline" id="addFile" hidden></p>
     <div id="addWarn"></div>
     <form id="addForm" class="form" hidden>
+      <fieldset class="fields" id="cropBox">
+        <legend>Rogner la photo sélectionnée (optionnel)</legend>
+        <div class="crop-wrap">
+          <p class="hint" style="margin:0">Glissez sur la photo pour définir la zone à conserver avant l’ajout de l’horodatage.</p>
+          <div class="ratio-row" role="group" aria-label="Format de recadrage">
+            <span class="count">Ratio :</span>
+            <button class="ratio-btn" type="button" data-ratio="" aria-pressed="true">Libre</button>
+            <button class="ratio-btn" type="button" data-ratio="1" aria-pressed="false">1:1</button>
+            <button class="ratio-btn" type="button" data-ratio="1.3333333" aria-pressed="false">4:3</button>
+            <button class="ratio-btn" type="button" data-ratio="1.7777778" aria-pressed="false">16:9</button>
+            <button class="ratio-btn" type="button" data-ratio="0.75" aria-pressed="false">3:4</button>
+          </div>
+          <canvas id="cropCanvas" class="crop-canvas"></canvas>
+          <div class="actions" style="margin-top:0">
+            <span class="count" id="cropInfo">Image entière</span>
+            <button class="btn ghost" id="cropReset" type="button">Réinitialiser le recadrage</button>
+          </div>
+        </div>
+      </fieldset>
       <fieldset class="fields">
         <legend>Date et heure de prise de vue</legend>
         <label>Date <input id="fDate" type="date"></label>
@@ -523,27 +671,17 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <p class="hint" id="stampPreview" style="grid-column: 1 / -1"></p>
       </fieldset>
       <div class="actions">
-        <button class="btn" type="submit">Créer la copie avec ces métadonnées</button>
+        <button class="btn" id="addSubmitBtn" type="submit">Créer la copie avec ces métadonnées</button>
       </div>
     </form>
 
     <section id="addResult" hidden>
-      <div class="grid" style="margin-top:18px">
-        <article class="card">
-          <h3>Nouvelle copie</h3>
-          <img class="thumb" id="addImg" alt="Photo avec les métadonnées ajoutées">
-        </article>
-        <article class="card">
-          <h3>Contrôle : ce qui est écrit dans le fichier</h3>
-          <ul class="facts" id="addFacts"></ul>
-        </article>
+      <div class="actions" style="margin-top:18px" id="addBatchBar" hidden>
+        <span class="count" id="addResultCount"></span>
+        <button class="btn" id="addDownloadAll" type="button">Tout télécharger</button>
       </div>
-      <p class="hash" id="addHash"></p>
-      <div class="actions">
-        <a class="btn" id="addDownload" href="#" download>Télécharger la copie</a>
-        <div class="namebox"><input id="addBase" type="text" maxlength="100" aria-label="Nom du fichier"><span class="name" id="addExt"></span></div>
-      </div>
-      <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur l'image, puis « Enregistrer l'image sous ».</p>
+      <div class="batch-results" id="addResultsList"></div>
+      <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur une image, puis « Enregistrer l'image sous ».</p>
     </section>
   </section>
 
@@ -1510,7 +1648,15 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
   /* ---------- Add panel: write chosen values into a clean JPEG copy ---------- */
 
-  let addSource = null;   // {file} of the photo loaded in the add panel
+  let addItems = [];        // [{ file, rows, img, url, crop: null | {x,y,w,h} }]
+  let addActiveIndex = -1;
+  let addOutUrls = [];      // object URLs created for generated copies
+  let cropRatio = 0;        // 0 = free, else width / height
+  let cropDrag = null;      // { x, y } start point in natural pixels
+
+  function freeAddOutUrls() { addOutUrls.forEach((u) => URL.revokeObjectURL(u)); addOutUrls = []; }
+  function trackAddOut(blob) { const u = URL.createObjectURL(blob); addOutUrls.push(u); return u; }
+  function freeAddItemUrls() { addItems.forEach((it) => URL.revokeObjectURL(it.url)); }
 
   const u32b = (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v, true); return b; };
   const rats = (pairs) => {
@@ -1809,84 +1955,349 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     if (get('Description')) $('fDesc').value = get('Description');
   }
 
-  async function handleAdd(file) {
+  function renderAddQueue() {
+    const queue = $('addQueue');
+    const strip = $('addThumbStrip');
+    strip.textContent = '';
+    if (!addItems.length) {
+      queue.hidden = true;
+      $('addFile').hidden = true;
+      $('addForm').hidden = true;
+      $('addResult').hidden = true;
+      $('addWarn').textContent = '';
+      return;
+    }
+    queue.hidden = false;
+    $('addQueueCount').textContent = addItems.length + (addItems.length > 1 ? ' photos' : ' photo');
+    $('addSubmitBtn').textContent = addItems.length > 1
+      ? 'Créer les ' + addItems.length + ' copies avec ces métadonnées'
+      : 'Créer la copie avec ces métadonnées';
+
+    addItems.forEach((it, idx) => {
+      const btn = el('div', {
+        class: 'thumb-item',
+        role: 'listitem',
+        tabindex: '0',
+        'aria-current': idx === addActiveIndex ? 'true' : 'false'
+      }, [
+        el('img', { src: it.url, alt: it.file.name }),
+        ...(it.crop ? [el('span', { class: 't-badge', text: 'Rognée' })] : []),
+        el('span', { class: 't-name', text: it.file.name }),
+        (() => {
+          const del = el('button', { class: 't-del', type: 'button', 'aria-label': 'Retirer ' + it.file.name, text: '×' });
+          del.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            removeAddItem(idx);
+          });
+          return del;
+        })()
+      ]);
+      btn.addEventListener('click', () => selectAddItem(idx));
+      btn.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectAddItem(idx); }
+      });
+      strip.append(btn);
+    });
+
+    const cur = addItems[addActiveIndex];
+    if (cur) {
+      $('addFile').textContent = cur.file.name + ' · ' + fmtBytes(cur.file.size) + ' · ' + cur.img.naturalWidth + ' × ' + cur.img.naturalHeight + ' px';
+      $('addFile').hidden = false;
+    }
+    $('addForm').hidden = false;
+    drawCropPreview();
+  }
+
+  function selectAddItem(idx) {
+    if (idx < 0 || idx >= addItems.length) return;
+    addActiveIndex = idx;
+    renderAddQueue();
+  }
+
+  function removeAddItem(idx) {
+    const [removed] = addItems.splice(idx, 1);
+    if (removed) URL.revokeObjectURL(removed.url);
+    if (!addItems.length) {
+      addActiveIndex = -1;
+      freeAddOutUrls();
+    } else if (addActiveIndex >= addItems.length) {
+      addActiveIndex = addItems.length - 1;
+    }
+    renderAddQueue();
+  }
+
+  function clearAddItems() {
+    freeAddItemUrls();
+    freeAddOutUrls();
+    addItems = [];
+    addActiveIndex = -1;
     hideError('Add');
-    $('addForm').hidden = true;
+    renderAddQueue();
+  }
+
+  /* ---------- Crop canvas (Add tab) ---------- */
+
+  function cropRectWithRatio(start, cur, imgW, imgH, ratio) {
+    let dx = cur.x - start.x;
+    let dy = cur.y - start.y;
+    if (ratio > 0) {
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      if (absY === 0 || absX / absY > ratio) {
+        dy = (dy >= 0 ? 1 : -1) * (absX / ratio);
+      } else {
+        dx = (dx >= 0 ? 1 : -1) * (absY * ratio);
+      }
+      // Clamp within image bounds while keeping ratio
+      const maxX = dx >= 0 ? imgW - start.x : start.x;
+      const maxY = dy >= 0 ? imgH - start.y : start.y;
+      const scale = Math.min(1, Math.abs(dx) ? maxX / Math.abs(dx) : 1, Math.abs(dy) ? maxY / Math.abs(dy) : 1);
+      dx *= scale;
+      dy *= scale;
+    }
+    const x1 = Math.max(0, Math.min(imgW, start.x));
+    const y1 = Math.max(0, Math.min(imgH, start.y));
+    const x2 = Math.max(0, Math.min(imgW, start.x + dx));
+    const y2 = Math.max(0, Math.min(imgH, start.y + dy));
+    return {
+      x: Math.round(Math.min(x1, x2)),
+      y: Math.round(Math.min(y1, y2)),
+      w: Math.round(Math.abs(x2 - x1)),
+      h: Math.round(Math.abs(y2 - y1))
+    };
+  }
+
+  function drawCropPreview(draft) {
+    const c = $('cropCanvas');
+    const cur = addItems[addActiveIndex];
+    if (!cur || !cur.img) return;
+    const img = cur.img;
+    const scale = Math.min(1, 1000 / img.naturalWidth);
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+
+    const active = draft || cur.crop;
+    if (active && active.w > 2 && active.h > 2) {
+      const rx = active.x * scale, ry = active.y * scale, rw = active.w * scale, rh = active.h * scale;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.fillRect(0, 0, c.width, ry);
+      ctx.fillRect(0, ry + rh, c.width, c.height - (ry + rh));
+      ctx.fillRect(0, ry, rx, rh);
+      ctx.fillRect(rx + rw, ry, c.width - (rx + rw), rh);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rx, ry, rw, rh);
+      $('cropInfo').textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px → ' + active.w + ' × ' + active.h + ' px';
+    } else {
+      $('cropInfo').textContent = 'Image entière (' + img.naturalWidth + ' × ' + img.naturalHeight + ' px)';
+    }
+  }
+
+  function cropPoint(e) {
+    const c = $('cropCanvas');
+    const img = addItems[addActiveIndex].img;
+    const r = c.getBoundingClientRect();
+    return {
+      x: Math.min(img.naturalWidth, Math.max(0, (e.clientX - r.left) * (img.naturalWidth / r.width))),
+      y: Math.min(img.naturalHeight, Math.max(0, (e.clientY - r.top) * (img.naturalHeight / r.height)))
+    };
+  }
+
+  function wireCrop() {
+    const c = $('cropCanvas');
+    c.addEventListener('pointerdown', (e) => {
+      if (!addItems[addActiveIndex]) return;
+      cropDrag = cropPoint(e);
+      c.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!cropDrag || !addItems[addActiveIndex]) return;
+      const img = addItems[addActiveIndex].img;
+      drawCropPreview(cropRectWithRatio(cropDrag, cropPoint(e), img.naturalWidth, img.naturalHeight, cropRatio));
+    });
+    c.addEventListener('pointerup', (e) => {
+      if (!cropDrag || !addItems[addActiveIndex]) return;
+      const cur = addItems[addActiveIndex];
+      const z = cropRectWithRatio(cropDrag, cropPoint(e), cur.img.naturalWidth, cur.img.naturalHeight, cropRatio);
+      cropDrag = null;
+      cur.crop = (z.w >= 16 && z.h >= 16) ? z : null;
+      renderAddQueue();
+    });
+    c.addEventListener('pointercancel', () => { cropDrag = null; drawCropPreview(); });
+    $('cropReset').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.crop = null;
+      renderAddQueue();
+    });
+    document.querySelectorAll('#cropBox .ratio-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cropRatio = Number(btn.getAttribute('data-ratio') || '0');
+        document.querySelectorAll('#cropBox .ratio-btn').forEach((b) => {
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+      });
+    });
+    $('addClearAll').addEventListener('click', clearAddItems);
+  }
+
+  async function handleAddFiles(fileList) {
+    hideError('Add');
     $('addResult').hidden = true;
     $('addWarn').textContent = '';
-    try {
-      file = await prepareFile(file);
-      if (!['image/jpeg', 'image/png'].includes(file.type)) return showError('Add', 'L’ajout de métadonnées fonctionne avec les JPEG, les PNG et les HEIC.');
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const orig = readMetadata(buf, file.type).rows;
-      addSource = { file, rows: orig };
-      prefillAdd(orig);
-      updateStampPreview();
-      $('addFile').textContent = file.name + ' · ' + fmtBytes(file.size);
-      $('addFile').hidden = false;
-      $('addForm').hidden = false;
-    } catch (err) {
-      showError('Add', 'Impossible de lire cette image : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const hadItems = addItems.length > 0;
+    const errors = [];
+
+    for (const rawFile of files) {
+      try {
+        const file = await prepareFile(rawFile);
+        if (!['image/jpeg', 'image/png'].includes(file.type)) {
+          errors.push(rawFile.name + ' : format non pris en charge (JPEG, PNG ou HEIC).');
+          continue;
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const orig = readMetadata(buf, file.type).rows;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.src = url;
+        try {
+          await img.decode();
+          checkImagePixels(img.naturalWidth, img.naturalHeight);
+        } catch (decErr) {
+          URL.revokeObjectURL(url);
+          throw decErr;
+        }
+        addItems.push({ file, rows: orig, img, url, crop: null });
+      } catch (err) {
+        errors.push(rawFile.name + ' : ' + (err && err.message ? err.message : 'erreur inconnue'));
+      }
     }
+
+    if (errors.length) showError('Add', errors.join(' | '));
+    if (!hadItems && addItems.length) {
+      addActiveIndex = 0;
+      prefillAdd(addItems[0].rows);
+    } else if (addActiveIndex < 0 && addItems.length) {
+      addActiveIndex = 0;
+    }
+    updateStampPreview();
+    renderAddQueue();
   }
 
   async function applyAdd(e) {
     e.preventDefault();
     hideError('Add');
-    if (!addSource) return;
+    if (!addItems.length) return;
     const parsed = readAddForm();
     if (parsed.error) return showError('Add', parsed.error);
-    renderWarnings(consistencyWarnings(parsed.f, addSource.rows || []));
+
+    freeAddOutUrls();
+    const listEl = $('addResultsList');
+    listEl.textContent = '';
+    const allWarnings = [];
+    const downloadLinks = [];
+    const x = exifFromForm(parsed.f);
+    const tiff = buildTiff(x.ifd0, x.exif, x.gps);
+
+    // Load web font once if stamp is enabled
+    if (parsed.f.stamp) {
+      await document.fonts.load('600 20px "Roboto Mono"').catch(() => {});
+    }
+
     try {
-      // Redraw first: this drops the old metadata, then the new block is written.
-      const img = new Image();
-      img.src = track(addSource.file);
-      await img.decode();
-      checkImagePixels(img.naturalWidth, img.naturalHeight);
-      const canvas = document.createElement('canvas');
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      canvas.getContext('2d').drawImage(img, 0, 0);
-      // Visible stamp: burned into the pixels, so it stays even if metadata is removed later.
-      if (parsed.f.stamp) {
-        // The canvas can only use a web font once it is loaded.
-        await document.fonts.load('600 20px "Roboto Mono"').catch(() => {});
-        drawStamp(canvas.getContext('2d'), canvas.width, canvas.height, parsed.f);
+      for (const item of addItems) {
+        const wList = consistencyWarnings(parsed.f, item.rows || []);
+        if (wList.length) {
+          allWarnings.push(item.file.name + ' — ' + wList.join(' '));
+        }
+
+        const img = item.img;
+        const sx = item.crop ? item.crop.x : 0;
+        const sy = item.crop ? item.crop.y : 0;
+        const sw = item.crop ? item.crop.w : img.naturalWidth;
+        const sh = item.crop ? item.crop.h : img.naturalHeight;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = sw;
+        canvas.height = sh;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+
+        // Visible stamp: burned into the pixels AFTER cropping so it fits the final frame.
+        if (parsed.f.stamp) {
+          drawStamp(ctx, sw, sh, parsed.f);
+        }
+
+        const isPng = item.file.type === 'image/png';
+        const mime = isPng ? 'image/png' : 'image/jpeg';
+        const ext = isPng ? '.png' : '.jpg';
+        const clean = await new Promise((res) => canvas.toBlob(res, mime, 0.92));
+        if (!clean) throw new Error('réencodage impossible dans ce navigateur (' + item.file.name + ')');
+
+        const cleanBytes = new Uint8Array(await clean.arrayBuffer());
+        const out = isPng ? injectExifPng(cleanBytes, tiff) : injectExif(cleanBytes, tiff);
+        const outUrl = trackAddOut(new Blob([out], { type: mime }));
+        const outHash = await sha256Hex(out);
+
+        const base = item.file.name.replace(/\.[^.]+$/, '');
+        const suggestedBase = suggestName(parsed.f, base);
+
+        const facts = el('ul', { class: 'facts' });
+        factRow(facts, 'Dimensions', sw + ' × ' + sh + ' px' + (item.crop ? ' (rognée)' : ''));
+        readMetadata(out, mime).rows
+          .filter((r) => ['Image', 'Prise de vue', 'GPS'].includes(r.group))
+          .forEach((r) => factRow(facts, r.name, r.value));
+
+        const dl = el('a', { class: 'btn', href: outUrl, download: sanitizeName(suggestedBase) + ext, text: 'Télécharger' });
+        const nameInput = el('input', { type: 'text', maxlength: '100', 'aria-label': 'Nom du fichier pour ' + item.file.name });
+        nameInput.value = suggestedBase;
+        nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
+        downloadLinks.push(dl);
+
+        const hashEl = el('p', { class: 'hash', text: 'Copie · SHA-256 ' + shortHash(outHash), title: outHash });
+
+        const card = el('article', { class: 'batch-card' }, [
+          el('div', { class: 'batch-card-head' }, [
+            el('h3', { text: item.file.name }),
+            el('span', { class: 'count', text: fmtBytes(out.byteLength) })
+          ]),
+          el('div', { class: 'grid' }, [
+            el('div', null, [el('img', { class: 'thumb', src: outUrl, alt: 'Copie de ' + item.file.name })]),
+            el('div', null, [facts])
+          ]),
+          hashEl,
+          el('div', { class: 'actions', style: 'margin-top:0' }, [
+            dl,
+            el('div', { class: 'namebox' }, [nameInput, el('span', { class: 'name', text: ext })])
+          ])
+        ]);
+        listEl.append(card);
+
+        logAction({
+          action: 'Ajout de métadonnées',
+          fichier: item.file.name,
+          detail: 'Copie ' + suggestedBase + ext + ' · SHA-256 ' + outHash + ' · date ' + (parsed.f.dt || '—') +
+            ' · position ' + (parsed.f.lat !== undefined ? 'GPS écrite' : '—') +
+            (item.crop ? ' · rognée ' + sw + '×' + sh : '') +
+            (parsed.f.stamp ? ' · bandeau incrusté' : '')
+        });
       }
-      const isPng = addSource.file.type === 'image/png';
-      const mime = isPng ? 'image/png' : 'image/jpeg';
-      const clean = await new Promise((res) => canvas.toBlob(res, mime, 0.92));
-      if (!clean) throw new Error('réencodage impossible dans ce navigateur');
 
-      const x = exifFromForm(parsed.f);
-      const tiff = buildTiff(x.ifd0, x.exif, x.gps);
-      const cleanBytes = new Uint8Array(await clean.arrayBuffer());
-      const out = isPng ? injectExifPng(cleanBytes, tiff) : injectExif(cleanBytes, tiff);
-      const outUrl = track(new Blob([out], { type: mime }));
-
-      const base = addSource.file.name.replace(/\.[^.]+$/, '');
-      $('addImg').src = outUrl;
-      $('addDownload').href = outUrl;
-      setName('add', suggestName(parsed.f, base), isPng ? '.png' : '.jpg', 'addDownload');
-
-      // Read the new file back, so the user sees what was really written.
-      const facts = $('addFacts');
-      facts.textContent = '';
-      readMetadata(out, mime).rows
-        .filter((r) => ['Image', 'Prise de vue', 'GPS'].includes(r.group))
-        .forEach((r) => factRow(facts, r.name, r.value));
-      const outHash = await sha256Hex(out);
-      showHash('addHash', 'Copie', outHash);
+      renderWarnings(allWarnings);
+      $('addResultCount').textContent = downloadLinks.length + (downloadLinks.length > 1 ? ' copies prêtes' : ' copie prête');
+      $('addBatchBar').hidden = downloadLinks.length < 2;
+      $('addDownloadAll').onclick = () => {
+        downloadLinks.forEach((a, i) => setTimeout(() => a.click(), i * 250));
+      };
       $('addResult').hidden = false;
-      logAction({
-        action: 'Ajout de métadonnées',
-        fichier: addSource.file.name,
-        detail: 'Copie ' + suggestName(parsed.f, base) + (isPng ? '.png' : '.jpg') + ' · SHA-256 ' + outHash + ' · date ' + (parsed.f.dt || '—') +
-          ' · position ' + (parsed.f.lat !== undefined ? 'GPS écrite' : '—') +
-          (parsed.f.stamp ? ' · bandeau incrusté' : '')
-      });
+      if ($('addResult').scrollIntoView) $('addResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
-      showError('Add', 'Impossible de créer la copie : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+      showError('Add', 'Impossible de créer les copies : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
     }
   }
 
@@ -1968,11 +2379,15 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     } catch (e) { /* storage blocked: nothing to do */ }
   }
 
-  function wireDrop(dropId, pickId, inputId, handler) {
+  function wireDrop(dropId, pickId, inputId, handler, multi) {
     const drop = $(dropId);
     const input = $(inputId);
     $(pickId).addEventListener('click', () => input.click());
-    input.addEventListener('change', () => { if (input.files[0]) handler(input.files[0]); input.value = ''; });
+    input.addEventListener('change', () => {
+      if (multi) { if (input.files && input.files.length) handler(input.files); }
+      else if (input.files[0]) handler(input.files[0]);
+      input.value = '';
+    });
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => {
       e.preventDefault(); drop.classList.add('over');
     }));
@@ -1980,8 +2395,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       e.preventDefault(); drop.classList.remove('over');
     }));
     drop.addEventListener('drop', (e) => {
-      const f = e.dataTransfer && e.dataTransfer.files[0];
-      if (f) handler(f);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      if (multi) handler(files);
+      else handler(files[0]);
     });
   }
 
@@ -1993,7 +2410,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   $('addForm').addEventListener('input', savePrefs);
   wireDrop('dropExtract', 'pickExtract', 'fileExtract', handleExtract);
   wireDrop('dropStrip', 'pickStrip', 'fileStrip', handleStrip);
-  wireDrop('dropAdd', 'pickAdd', 'fileAdd', handleAdd);
+  wireDrop('dropAdd', 'pickAdd', 'fileAdd', handleAddFiles, true);
   $('metaQuery').addEventListener('input', filterMetadata);
   $('copyMeta').addEventListener('click', copyMetadata);
   $('exportMeta').addEventListener('click', exportMetadata);
@@ -2004,6 +2421,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   $('themeToggle').addEventListener('click', cycleTheme);
   loadJournal();
   wireZones();
+  wireCrop();
   $('journalExport').addEventListener('click', exportJournal);
   $('journalClear').addEventListener('click', clearJournal);
   // Service worker: offline use once the site is hosted over HTTPS (e.g. GitHub Pages).
