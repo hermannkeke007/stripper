@@ -610,35 +610,27 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   <!-- STRIP -->
   <section class="panel" id="panel-strip" role="tabpanel" aria-labelledby="tab-strip" hidden>
     <h2 class="sec">Supprimer les métadonnées</h2>
-    <p class="panel-lede">Crée une copie de l'image sans aucune métadonnée. L'original n'est pas modifié.</p>
+    <p class="panel-lede">Crée des copies d'une ou plusieurs images sans aucune métadonnée. Les originaux ne sont pas modifiés.</p>
 
     <div class="drop" id="dropStrip">
-      <p>Glissez une image ici, ou choisissez-la.</p>
-      <button class="btn" id="pickStrip" type="button">Choisir une image</button>
-      <input id="fileStrip" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif">
+      <p>Glissez une ou plusieurs images ici, ou choisissez-les.</p>
+      <button class="btn" id="pickStrip" type="button">Choisir des images</button>
+      <input id="fileStrip" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple>
     </div>
 
     <div class="notice" id="errorStrip" hidden></div>
 
-    <section class="result" id="stripResult" hidden>
-      <div class="grid" style="margin-top:18px">
-        <article class="card">
-          <h3>Original</h3>
-          <img class="thumb" id="origImg" alt="Image originale">
-          <ul class="facts" id="origFacts"></ul>
-          <div id="origVerdict"></div>
-          <p class="hash" id="origHash"></p>
-        </article>
-        <article class="card">
-          <h3>Sans métadonnées</h3>
-          <img class="thumb" id="outImg" alt="Image sans métadonnées">
-          <ul class="facts" id="outFacts"></ul>
-          <div id="outVerdict"></div>
-          <p class="hash" id="outHash"></p>
-        </article>
+    <div id="stripQueue" hidden>
+      <div class="actions" style="margin-top:14px">
+        <span class="count" id="stripQueueCount">0 photo</span>
+        <button class="btn ghost" id="stripClearAll" type="button">Tout retirer</button>
       </div>
-      <fieldset class="fields" id="zoneBox" hidden>
-        <legend>Zones à pixeliser (optionnel)</legend>
+      <div class="thumb-strip" id="stripThumbStrip" role="list" aria-label="Images sélectionnées"></div>
+    </div>
+
+    <section class="result" id="stripResult" hidden>
+      <fieldset class="fields" id="zoneBox" style="margin-top:16px" hidden>
+        <legend>Zones à pixeliser sur la photo sélectionnée (optionnel)</legend>
         <p class="hint" style="grid-column: 1 / -1">Glissez sur la photo ci-dessous pour couvrir un visage, une plaque ou une adresse, puis appliquez.</p>
         <canvas id="zoneCanvas" style="grid-column: 1 / -1; width: 100%; max-width: 520px; touch-action: none; cursor: crosshair; border-radius: 8px"></canvas>
         <div class="actions" style="grid-column: 1 / -1">
@@ -647,13 +639,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           <button class="btn ghost" id="zoneApply" type="button">Appliquer les zones</button>
         </div>
       </fieldset>
-      <label class="check"><input id="keepExif" type="checkbox"> Garder la date, le fabricant et le modèle, retirer GPS et données privées (JPEG)</label>
+      <label class="check" style="margin-top:14px;display:inline-flex;align-items:center;gap:8px"><input id="keepExif" type="checkbox"> Garder la date, le fabricant et le modèle, retirer GPS et données privées (JPEG)</label>
       <div class="actions" style="margin-top:12px">
         <label for="stripQuality" class="count">Qualité JPEG / WebP :</label>
         <span class="range-row" style="min-width:180px;max-width:260px;flex:1 1 180px"><input id="stripQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="stripQualityOut"><output id="stripQualityOut" for="stripQuality">92 %</output></span>
       </div>
       <div class="compare-box" id="compareBox" hidden>
-        <div class="compare-labels"><span>Original</span><span>Copie traitée</span></div>
+        <div class="compare-labels"><span>Original (sélectionnée)</span><span>Copie traitée</span></div>
         <div class="compare-stage">
           <img id="cmpBefore" alt="Avant">
           <img id="cmpAfter" class="compare-after" alt="Après">
@@ -662,12 +654,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <label class="count" for="cmpRange">Curseur avant / après</label>
         <input id="cmpRange" type="range" min="0" max="100" value="50" style="max-width:640px;accent-color:var(--accent)">
       </div>
-      <div class="actions">
-        <a class="btn" id="download" href="#" download>Télécharger la copie propre</a>
-        <button class="btn ghost" id="stripShare" type="button" hidden>Partager</button>
-        <div class="namebox"><input id="outBase" type="text" maxlength="100" aria-label="Nom du fichier"><span class="name" id="outExt"></span></div>
+      <div class="actions" style="margin-top:18px" id="stripBatchBar" hidden>
+        <span class="count" id="stripResultCount"></span>
+        <button class="btn" id="stripDownloadAll" type="button">Tout télécharger</button>
+        <button class="btn ghost" id="stripShareAll" type="button" hidden>Tout partager</button>
       </div>
-      <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur l'image de droite, puis « Enregistrer l'image sous ».</p>
+      <div class="batch-results" id="stripResultsList"></div>
+      <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur une image, puis « Enregistrer l'image sous ».</p>
     </section>
   </section>
 
@@ -1629,106 +1622,266 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     });
   }
 
-  async function handleStrip(file) {
-    hideError('Strip');
-    try {
-      file = await prepareFile(file);
-      if (!TYPES.includes(file.type)) return showError('Strip', 'Format non pris en charge. Utilisez un fichier JPEG, PNG, WebP ou HEIC.');
-      freeUrls();
-      // A new photo resets the zones; re-running on the same photo keeps them.
-      if (!stripSource || stripSource.file !== file) { stripZones = []; stripSource = { file, img: null }; }
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const found = scanBlocks(buf, file.type);
-      const hash = await sha256Hex(buf);
-      showHash('origHash', 'Original', hash);
-      const srcUrl = track(file);
+  let stripItems = [];      // [{ file, buf, found, origHash, origUrl, img, zones, outBlob, outUrl, outFound, outHash, keptExif }]
+  let stripActiveIndex = -1;
 
-      const img = new Image();
-      img.src = srcUrl;
-      await img.decode();
-      stripSource.img = img;
+  function freeStripItem(it) {
+    if (!it) return;
+    if (it.origUrl) URL.revokeObjectURL(it.origUrl);
+    if (it.outUrl) URL.revokeObjectURL(it.outUrl);
+  }
+
+  async function processStripItem(item, shouldLog) {
+    const img = item.img;
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    pixelateZones(ctx, item.zones);
+    const stripQ = Number($('stripQuality').value) / 100;
+    const blob = await new Promise((res) => canvas.toBlob(res, item.file.type, stripQ));
+    if (!blob) throw new Error('réencodage impossible dans ce navigateur (' + item.file.name + ')');
+
+    let outBlob = blob;
+    let keptExif = false;
+    if ($('keepExif').checked && item.file.type === 'image/jpeg') {
+      const tiff = findExifTiff(item.buf);
+      if (tiff) {
+        const raw = rawExifWithoutGps(tiff);
+        const cleanBytes = new Uint8Array(await blob.arrayBuffer());
+        outBlob = new Blob([injectExif(cleanBytes, buildTiff(raw.ifd0, raw.exif, []))], { type: 'image/jpeg' });
+        keptExif = true;
+      }
+    }
+
+    if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+    item.outBlob = outBlob;
+    item.outUrl = URL.createObjectURL(outBlob);
+    const outBytes = new Uint8Array(await outBlob.arrayBuffer());
+    item.outFound = scanBlocks(outBytes, item.file.type);
+    item.outHash = await sha256Hex(outBytes);
+    item.keptExif = keptExif;
+
+    if (shouldLog) {
+      logAction({
+        action: 'Suppression',
+        fichier: item.file.name,
+        detail: 'Original ' + item.origHash + ' → copie ' + item.outHash +
+          (item.zones.length ? ' · ' + item.zones.length + ' zone(s) pixélisée(s)' : '') +
+          (keptExif ? ' · position GPS retirée, date et appareil gardés' : '')
+      });
+    }
+  }
+
+  function renderStripView() {
+    const queue = $('stripQueue');
+    const strip = $('stripThumbStrip');
+    const listEl = $('stripResultsList');
+    strip.textContent = '';
+    listEl.textContent = '';
+
+    if (!stripItems.length) {
+      queue.hidden = true;
+      $('stripResult').hidden = true;
+      $('zoneBox').hidden = true;
+      $('compareBox').hidden = true;
+      return;
+    }
+
+    queue.hidden = false;
+    $('stripQueueCount').textContent = stripItems.length + (stripItems.length > 1 ? ' images' : ' image');
+
+    stripItems.forEach((it, idx) => {
+      const btn = el('div', {
+        class: 'thumb-item',
+        role: 'listitem',
+        tabindex: '0',
+        'aria-current': idx === stripActiveIndex ? 'true' : 'false'
+      }, [
+        el('img', { src: it.origUrl, alt: it.file.name }),
+        ...(it.zones.length ? [el('span', { class: 't-badge', text: it.zones.length + ' z.' })] : []),
+        el('span', { class: 't-name', text: it.file.name }),
+        (() => {
+          const del = el('button', { class: 't-del', type: 'button', 'aria-label': 'Retirer ' + it.file.name, text: '×' });
+          del.addEventListener('click', (ev) => { ev.stopPropagation(); removeStripItem(idx); });
+          return del;
+        })()
+      ]);
+      btn.addEventListener('click', () => { stripActiveIndex = idx; renderStripView(); });
+      btn.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); stripActiveIndex = idx; renderStripView(); }
+      });
+      strip.append(btn);
+    });
+
+    const cur = stripItems[stripActiveIndex];
+    if (cur) {
       $('zoneBox').hidden = false;
       drawZonePreview();
-      const w = img.naturalWidth;
-      const h = img.naturalHeight;
-      checkImagePixels(w, h);
-
-      // Redrawing on a canvas keeps only the pixels: EXIF, XMP, IPTC and comments are dropped.
-      // Browsers apply EXIF orientation while drawing, so the picture stays upright.
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0);
-      pixelateZones(canvas.getContext('2d'), stripZones);
-      const stripQ = Number($('stripQuality').value) / 100;
-      const blob = await new Promise((res) => canvas.toBlob(res, file.type, stripQ));
-      if (!blob) throw new Error('réencodage impossible dans ce navigateur');
-
-      // Optional: keep the date and device from the original, but never the position.
-      let outBlob = blob;
-      if ($('keepExif').checked && file.type === 'image/jpeg') {
-        const tiff = findExifTiff(buf);
-        if (tiff) {
-          const raw = rawExifWithoutGps(tiff);
-          const cleanBytes = new Uint8Array(await blob.arrayBuffer());
-          outBlob = new Blob([injectExif(cleanBytes, buildTiff(raw.ifd0, raw.exif, []))], { type: 'image/jpeg' });
-        }
-      }
-
-      const outUrl = track(outBlob);
-      const outBytes = new Uint8Array(await outBlob.arrayBuffer());
-      const outFound = scanBlocks(outBytes, file.type);
-      const outHash = await sha256Hex(outBytes);
-      showHash('outHash', 'Copie', outHash);
-
-      const ext = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')) : '';
-      const base = file.name.replace(/\.[^.]+$/, '');
-      const outName = base + '_sans_metadonnees' + ext;
-
-      $('origImg').src = srcUrl;
-      $('outImg').src = outUrl;
-      $('outImg').alt = outName;
-      renderFound($('origFacts'), $('origVerdict'), found);
-      renderFound($('outFacts'), $('outVerdict'), outFound);
-      factRow($('origFacts'), 'Dimensions', w + ' × ' + h + ' px');
-      factRow($('origFacts'), 'Taille', fmtBytes(file.size));
-      factRow($('outFacts'), 'Dimensions', w + ' × ' + h + ' px');
-      factRow($('outFacts'), 'Taille', fmtBytes(outBlob.size));
-
-      const dl = $('download');
-      dl.href = outUrl;
-      setName('out', base + '_sans_metadonnees', ext, 'download');
-
-      // Before / after comparator slider
-      $('cmpBefore').src = srcUrl;
-      $('cmpAfter').src = outUrl;
+      $('cmpBefore').src = cur.origUrl;
+      $('cmpAfter').src = cur.outUrl;
       $('cmpRange').value = '50';
       $('cmpAfter').style.clipPath = 'inset(0 0 0 50%)';
       $('cmpLine').style.left = '50%';
       $('compareBox').hidden = false;
+    }
 
-      // Mobile / Web Share button
-      const shareBtn = $('stripShare');
-      const shareName = sanitizeName($('outBase').value) + ext;
-      const shareFile = new File([outBlob], shareName, { type: file.type });
-      if (canShareFile(shareFile)) {
-        shareBtn.hidden = false;
-        shareBtn.onclick = () => shareBlob(outBlob, sanitizeName($('outBase').value) + ext, file.type);
+    const downloadLinks = [];
+    const shareEntries = [];
+
+    stripItems.forEach((item) => {
+      const ext = item.file.name.includes('.') ? item.file.name.slice(item.file.name.lastIndexOf('.')) : '';
+      const base = item.file.name.replace(/\.[^.]+$/, '');
+      const suggestedBase = base + '_sans_metadonnees';
+
+      const origFacts = el('ul', { class: 'facts' });
+      const origVerdict = el('div');
+      renderFound(origFacts, origVerdict, item.found);
+      factRow(origFacts, 'Dimensions', item.img.naturalWidth + ' × ' + item.img.naturalHeight + ' px');
+      factRow(origFacts, 'Taille', fmtBytes(item.file.size));
+
+      const outFacts = el('ul', { class: 'facts' });
+      const outVerdict = el('div');
+      renderFound(outFacts, outVerdict, item.outFound);
+      factRow(outFacts, 'Dimensions', item.img.naturalWidth + ' × ' + item.img.naturalHeight + ' px');
+      factRow(outFacts, 'Taille', fmtBytes(item.outBlob.size));
+
+      const dl = el('a', { class: 'btn', href: item.outUrl, download: sanitizeName(suggestedBase) + ext, text: 'Télécharger la copie propre' });
+      const nameInput = el('input', { type: 'text', maxlength: '100', 'aria-label': 'Nom du fichier pour ' + item.file.name });
+      nameInput.value = suggestedBase;
+      nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
+      downloadLinks.push(dl);
+      shareEntries.push({ blob: item.outBlob, nameInput, ext, mime: item.file.type });
+
+      const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
+      const testFile = new File([item.outBlob], sanitizeName(suggestedBase) + ext, { type: item.file.type });
+      if (canShareFile(testFile)) {
+        shareBtn.addEventListener('click', () => shareBlob(item.outBlob, sanitizeName(nameInput.value) + ext, item.file.type));
       } else {
         shareBtn.hidden = true;
       }
 
-      $('stripResult').hidden = false;
-      logAction({
-        action: 'Suppression',
-        fichier: file.name,
-        detail: 'Original ' + hash + ' → copie ' + outHash +
-          (stripZones.length ? ' · ' + stripZones.length + ' zone(s) pixélisée(s)' : '') +
-          ($('keepExif').checked && outBlob !== blob ? ' · position GPS retirée, date et appareil gardés' : '')
-      });
-    } catch (err) {
-      showError('Strip', 'Impossible de traiter cette image : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+      const card = el('article', { class: 'batch-card' }, [
+        el('div', { class: 'batch-card-head' }, [
+          el('h3', { text: item.file.name }),
+          el('span', { class: 'count', text: fmtBytes(item.file.size) + ' → ' + fmtBytes(item.outBlob.size) })
+        ]),
+        el('div', { class: 'grid' }, [
+          el('div', null, [
+            el('img', { class: 'thumb', src: item.origUrl, alt: 'Original ' + item.file.name }),
+            origFacts,
+            origVerdict,
+            el('p', { class: 'hash', text: 'Original · SHA-256 ' + shortHash(item.origHash), title: item.origHash })
+          ]),
+          el('div', null, [
+            el('img', { class: 'thumb', src: item.outUrl, alt: 'Copie propre ' + item.file.name }),
+            outFacts,
+            outVerdict,
+            el('p', { class: 'hash', text: 'Copie · SHA-256 ' + shortHash(item.outHash), title: item.outHash })
+          ])
+        ]),
+        el('div', { class: 'actions', style: 'margin-top:0' }, [
+          dl,
+          shareBtn,
+          el('div', { class: 'namebox' }, [nameInput, el('span', { class: 'name', text: ext })])
+        ])
+      ]);
+      listEl.append(card);
+    });
+
+    $('stripResultCount').textContent = downloadLinks.length + (downloadLinks.length > 1 ? ' copies prêtes' : ' copie prête');
+    $('stripBatchBar').hidden = downloadLinks.length < 2;
+    $('stripDownloadAll').onclick = () => {
+      downloadLinks.forEach((a, i) => setTimeout(() => a.click(), i * 250));
+    };
+    const shareAllBtn = $('stripShareAll');
+    const buildAllFiles = () => shareEntries.map((s) => new File([s.blob], sanitizeName(s.nameInput.value) + s.ext, { type: s.mime }));
+    if (shareEntries.length >= 2 && canShareFiles(buildAllFiles())) {
+      shareAllBtn.hidden = false;
+      shareAllBtn.onclick = async () => {
+        try {
+          const files = buildAllFiles();
+          await navigator.share({ files, title: files.length + ' photos propres' });
+        } catch (e) { /* cancelled by user or unsupported */ }
+      };
+    } else {
+      shareAllBtn.hidden = true;
     }
+
+    $('stripResult').hidden = false;
+  }
+
+  function removeStripItem(idx) {
+    const [removed] = stripItems.splice(idx, 1);
+    freeStripItem(removed);
+    if (!stripItems.length) stripActiveIndex = -1;
+    else if (stripActiveIndex >= stripItems.length) stripActiveIndex = stripItems.length - 1;
+    renderStripView();
+  }
+
+  function clearStripItems() {
+    stripItems.forEach(freeStripItem);
+    stripItems = [];
+    stripActiveIndex = -1;
+    hideError('Strip');
+    renderStripView();
+  }
+
+  async function reprocessAllStrip(shouldLog) {
+    if (!stripItems.length) return;
+    hideError('Strip');
+    try {
+      for (const item of stripItems) {
+        await processStripItem(item, shouldLog);
+      }
+      renderStripView();
+    } catch (err) {
+      showError('Strip', 'Impossible de retraiter les images : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+    }
+  }
+
+  async function handleStripFiles(fileList) {
+    hideError('Strip');
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const errors = [];
+    const hadItems = stripItems.length > 0;
+
+    for (const rawFile of files) {
+      try {
+        const file = await prepareFile(rawFile);
+        if (!TYPES.includes(file.type)) {
+          errors.push(rawFile.name + ' : format non pris en charge (JPEG, PNG, WebP ou HEIC).');
+          continue;
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const found = scanBlocks(buf, file.type);
+        const origHash = await sha256Hex(buf);
+        const origUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.src = origUrl;
+        try {
+          await img.decode();
+          checkImagePixels(img.naturalWidth, img.naturalHeight);
+        } catch (decErr) {
+          URL.revokeObjectURL(origUrl);
+          throw decErr;
+        }
+        const item = { file, buf, found, origHash, origUrl, img, zones: [], outBlob: null, outUrl: null, outFound: [], outHash: '', keptExif: false };
+        await processStripItem(item, true);
+        stripItems.push(item);
+      } catch (err) {
+        errors.push(rawFile.name + ' : ' + (err && err.message ? err.message : 'erreur inconnue'));
+      }
+    }
+
+    if (errors.length) showError('Strip', errors.join(' | '));
+    if (!hadItems && stripItems.length) stripActiveIndex = 0;
+    else if (stripActiveIndex < 0 && stripItems.length) stripActiveIndex = 0;
+    renderStripView();
   }
 
   /* ---------- Integrity: SHA-256 of the original and of the copy ---------- */
@@ -1805,9 +1958,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
   /* ---------- Zones to pixelate (Supprimer tab) ---------- */
 
-  let stripSource = null;   // {file, img}
-  let stripZones = [];      // rectangles in the photo's own pixels
   let zoneDrag = null;      // start point while the user drags
+
+  function activeStrip() { return stripItems[stripActiveIndex] || null; }
 
   // Pixelation works on every browser, unlike ctx.filter (blur) which Safari lacks.
   function pixelateZones(ctx, zones) {
@@ -1831,7 +1984,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
   function drawZonePreview(extra) {
     const c = $('zoneCanvas');
-    const img = stripSource && stripSource.img;
+    const cur = activeStrip();
+    const img = cur && cur.img;
     if (!img) return;
     const scale = Math.min(1, 1000 / img.naturalWidth);
     c.width = Math.round(img.naturalWidth * scale);
@@ -1839,7 +1993,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const ctx = c.getContext('2d');
     ctx.drawImage(img, 0, 0, c.width, c.height);
     ctx.lineWidth = 2;
-    stripZones.forEach((z) => {
+    cur.zones.forEach((z) => {
       ctx.fillStyle = 'rgba(224, 162, 90, 0.35)';
       ctx.strokeStyle = '#e0a25a';
       ctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
@@ -1851,13 +2005,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       ctx.fillRect(extra.x * scale, extra.y * scale, extra.w * scale, extra.h * scale);
       ctx.strokeRect(extra.x * scale, extra.y * scale, extra.w * scale, extra.h * scale);
     }
-    $('zoneCount').textContent = stripZones.length + (stripZones.length > 1 ? ' zones' : ' zone');
+    $('zoneCount').textContent = cur.zones.length + (cur.zones.length > 1 ? ' zones' : ' zone');
   }
 
   // Maps a pointer position to the photo's own pixels, whatever the displayed size.
   function zonePoint(e) {
     const c = $('zoneCanvas');
-    const img = stripSource.img;
+    const img = activeStrip().img;
     const r = c.getBoundingClientRect();
     return {
       x: Math.min(img.naturalWidth, Math.max(0, (e.clientX - r.left) * (img.naturalWidth / r.width))),
@@ -1868,26 +2022,41 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   function wireZones() {
     const c = $('zoneCanvas');
     c.addEventListener('pointerdown', (e) => {
-      if (!stripSource || !stripSource.img) return;
+      if (!activeStrip()) return;
       zoneDrag = zonePoint(e);
       c.setPointerCapture(e.pointerId);
       e.preventDefault();
     });
     c.addEventListener('pointermove', (e) => {
-      if (zoneDrag) drawZonePreview(normRect(zoneDrag, zonePoint(e)));
+      if (zoneDrag && activeStrip()) drawZonePreview(normRect(zoneDrag, zonePoint(e)));
     });
     c.addEventListener('pointerup', (e) => {
-      if (!zoneDrag) return;
+      if (!zoneDrag || !activeStrip()) return;
       const z = normRect(zoneDrag, zonePoint(e));
       zoneDrag = null;
-      if (z.w > 8 && z.h > 8) stripZones.push(z);
+      if (z.w > 8 && z.h > 8) activeStrip().zones.push(z);
       drawZonePreview();
     });
-    $('zoneClear').addEventListener('click', () => { stripZones = []; drawZonePreview(); });
-    $('zoneApply').addEventListener('click', () => { if (stripSource) handleStrip(stripSource.file); });
-    $('keepExif').addEventListener('change', () => { if (stripSource) handleStrip(stripSource.file); });
+    $('zoneClear').addEventListener('click', () => {
+      const cur = activeStrip();
+      if (!cur) return;
+      cur.zones = [];
+      drawZonePreview();
+    });
+    $('zoneApply').addEventListener('click', async () => {
+      const cur = activeStrip();
+      if (!cur) return;
+      try {
+        await processStripItem(cur, true);
+        renderStripView();
+      } catch (err) {
+        showError('Strip', 'Impossible d’appliquer les zones : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+      }
+    });
+    $('keepExif').addEventListener('change', () => reprocessAllStrip(true));
     $('stripQuality').addEventListener('input', () => { $('stripQualityOut').textContent = $('stripQuality').value + ' %'; });
-    $('stripQuality').addEventListener('change', () => { if (stripSource) handleStrip(stripSource.file); });
+    $('stripQuality').addEventListener('change', () => reprocessAllStrip(false));
+    $('stripClearAll').addEventListener('click', clearStripItems);
   }
 
   /* ---------- Journal: what was done, kept in this browser ---------- */
@@ -2897,7 +3066,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   $('addForm').addEventListener('input', updateStampPreview);
   $('addForm').addEventListener('input', savePrefs);
   wireDrop('dropExtract', 'pickExtract', 'fileExtract', handleExtract);
-  wireDrop('dropStrip', 'pickStrip', 'fileStrip', handleStrip);
+  wireDrop('dropStrip', 'pickStrip', 'fileStrip', handleStripFiles, true);
   wireDrop('dropAdd', 'pickAdd', 'fileAdd', handleAddFiles, true);
   $('metaQuery').addEventListener('input', filterMetadata);
   $('copyMeta').addEventListener('click', copyMetadata);
