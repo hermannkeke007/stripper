@@ -74,6 +74,7 @@ h2.sec { font-size: 17px; margin: 0 0 4px; text-wrap: balance; }
 /* Tabs */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -628,6 +629,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     <button class="tab" id="tab-strip" role="tab" aria-selected="false" aria-controls="panel-strip" tabindex="-1" type="button">Supprimer</button>
     <button class="tab" id="tab-add" role="tab" aria-selected="false" aria-controls="panel-add" tabindex="-1" type="button">Ajouter</button>
     <button class="tab" id="tab-edit" role="tab" aria-selected="false" aria-controls="panel-edit" tabindex="-1" type="button">Modifier</button>
+    <button class="tab" id="tab-convert" role="tab" aria-selected="false" aria-controls="panel-convert" tabindex="-1" type="button">Convertir</button>
   </div>
 
   <!-- EXTRACT -->
@@ -957,6 +959,69 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <button class="btn ghost" id="editShareAll" type="button" hidden>Tout partager</button>
       </div>
       <div class="batch-results" id="editResultsList"></div>
+      <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur une image, puis « Enregistrer l'image sous ».</p>
+    </section>
+  </section>
+
+  <!-- CONVERT -->
+  <section class="panel" id="panel-convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
+    <h2 class="sec">Convertir des images</h2>
+    <p class="panel-lede">Convertit une ou plusieurs images (WebP, PNG, JPEG, HEIC) vers JPEG, PNG ou WebP, directement dans votre navigateur. Les originaux ne sont pas modifiés.</p>
+
+    <div class="drop" id="dropConvert">
+      <p>Glissez une ou plusieurs images ici, ou choisissez-les.</p>
+      <button class="btn" id="pickConvert" type="button">Choisir des images</button>
+      <input id="fileConvert" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple>
+    </div>
+
+    <div class="notice" id="errorConvert" hidden></div>
+
+    <div id="convQueue" hidden>
+      <div class="actions" style="margin-top:14px">
+        <span class="count" id="convQueueCount">0 image</span>
+        <button class="btn ghost" id="convClearAll" type="button">Tout retirer</button>
+      </div>
+      <div class="thumb-strip" id="convThumbStrip" role="list" aria-label="Images à convertir"></div>
+    </div>
+
+    <form id="convForm" class="form" hidden>
+      <fieldset class="fields">
+        <legend>Paramètres de conversion</legend>
+        <label>Format cible
+          <select id="convFormat">
+            <option value="image/jpeg" selected>JPEG (.jpg)</option>
+            <option value="image/png">PNG (.png)</option>
+            <option value="image/webp">WebP (.webp)</option>
+          </select>
+        </label>
+        <label>Qualité JPEG / WebP (sans effet sur PNG)
+          <span class="range-row"><input id="convQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="convQualityOut"><output id="convQualityOut" for="convQuality">92 %</output></span>
+        </label>
+        <label>Taille maximale (grand côté)
+          <select id="convMaxSize">
+            <option value="0">Conserver les dimensions</option>
+            <option value="2048">2048 px</option>
+            <option value="1600">1600 px</option>
+            <option value="1280">1280 px</option>
+            <option value="1024">1024 px</option>
+          </select>
+        </label>
+        <label>Fond pour transparence (JPEG)
+          <input id="convBg" type="color" value="#ffffff" style="height:36px;padding:2px">
+        </label>
+      </fieldset>
+      <div class="actions">
+        <button class="btn" id="convSubmitBtn" type="submit">Convertir</button>
+      </div>
+    </form>
+
+    <section id="convResult" hidden>
+      <div class="actions" style="margin-top:18px" id="convBatchBar" hidden>
+        <span class="count" id="convResultCount"></span>
+        <button class="btn" id="convDownloadAll" type="button">Tout télécharger</button>
+        <button class="btn ghost" id="convShareAll" type="button" hidden>Tout partager</button>
+      </div>
+      <div class="batch-results" id="convResultsList"></div>
       <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur une image, puis « Enregistrer l'image sous ».</p>
     </section>
   </section>
@@ -2383,7 +2448,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   function hideError(panel) { $('error' + panel).hidden = true; }
 
   function selectTab(name) {
-    ['extract', 'strip', 'add', 'edit'].forEach((n) => {
+    ['extract', 'strip', 'add', 'edit', 'convert'].forEach((n) => {
       const on = n === name;
       $('tab-' + n).setAttribute('aria-selected', String(on));
       $('tab-' + n).tabIndex = on ? 0 : -1;
@@ -4117,7 +4182,220 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     $('editForm').addEventListener('submit', applyEdit);
   }
 
-  const TAB_ORDER = ['extract', 'strip', 'add', 'edit'];
+  /* ---------- Convert panel: dedicated batch format converter ---------- */
+
+  let convItems = [];       // [{ file, img, url }]
+  let convOutUrls = [];
+
+  function freeConvOutUrls() { convOutUrls.forEach((u) => URL.revokeObjectURL(u)); convOutUrls = []; }
+  function trackConvOut(blob) { const u = URL.createObjectURL(blob); convOutUrls.push(u); return u; }
+
+  function renderConvQueue() {
+    const queue = $('convQueue');
+    const strip = $('convThumbStrip');
+    strip.textContent = '';
+    if (!convItems.length) {
+      queue.hidden = true;
+      $('convForm').hidden = true;
+      $('convResult').hidden = true;
+      return;
+    }
+    queue.hidden = false;
+    $('convQueueCount').textContent = convItems.length + (convItems.length > 1 ? ' images' : ' image');
+    const fmtLabel = ($('convFormat').value || 'image/jpeg').replace('image/', '').toUpperCase();
+    $('convSubmitBtn').textContent = convItems.length > 1
+      ? 'Convertir les ' + convItems.length + ' images en ' + fmtLabel
+      : 'Convertir en ' + fmtLabel;
+
+    convItems.forEach((it, idx) => {
+      const srcTag = it.file.type.replace('image/', '').toUpperCase();
+      const card = el('div', { class: 'thumb-item', role: 'listitem' }, [
+        el('img', { src: it.url, alt: it.file.name }),
+        el('span', { class: 't-badge', text: srcTag }),
+        el('span', { class: 't-name', text: it.file.name }),
+        (() => {
+          const del = el('button', { class: 't-del', type: 'button', 'aria-label': 'Retirer ' + it.file.name, text: '×' });
+          del.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const [removed] = convItems.splice(idx, 1);
+            if (removed) URL.revokeObjectURL(removed.url);
+            renderConvQueue();
+          });
+          return del;
+        })()
+      ]);
+      strip.append(card);
+    });
+    $('convForm').hidden = false;
+  }
+
+  function clearConvItems() {
+    convItems.forEach((it) => URL.revokeObjectURL(it.url));
+    freeConvOutUrls();
+    convItems = [];
+    hideError('Convert');
+    renderConvQueue();
+  }
+
+  async function handleConvertFiles(fileList) {
+    hideError('Convert');
+    $('convResult').hidden = true;
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const errors = [];
+
+    for (const rawFile of files) {
+      if (convItems.length >= MAX_BATCH_FILES) {
+        errors.push('Limite de ' + MAX_BATCH_FILES + ' images atteinte pour préserver la mémoire du navigateur.');
+        break;
+      }
+      try {
+        const file = await prepareFile(rawFile);
+        if (!TYPES.includes(file.type)) {
+          errors.push(rawFile.name + ' : format non pris en charge (JPEG, PNG, WebP ou HEIC).');
+          continue;
+        }
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.src = url;
+        try {
+          await img.decode();
+          checkImagePixels(img.naturalWidth, img.naturalHeight);
+        } catch (decErr) {
+          URL.revokeObjectURL(url);
+          throw decErr;
+        }
+        convItems.push({ file, img, url });
+      } catch (err) {
+        errors.push(rawFile.name + ' : ' + (err && err.message ? err.message : 'erreur inconnue'));
+      }
+    }
+
+    if (errors.length) showError('Convert', errors.join(' | '));
+    renderConvQueue();
+  }
+
+  async function applyConvert(e) {
+    e.preventDefault();
+    hideError('Convert');
+    if (!convItems.length) return;
+
+    freeConvOutUrls();
+    const listEl = $('convResultsList');
+    listEl.textContent = '';
+    const downloadLinks = [];
+    const shareEntries = [];
+    const outMime = $('convFormat').value || 'image/jpeg';
+    const q = Number($('convQuality').value) / 100;
+    const maxSide = Number($('convMaxSize').value) || 0;
+    const bgHex = $('convBg').value || '#ffffff';
+    const ext = extForMime(outMime, '.jpg');
+    const outLabel = outMime.replace('image/', '').toUpperCase();
+
+    try {
+      for (const item of convItems) {
+        let w = item.img.naturalWidth;
+        let h = item.img.naturalHeight;
+        if (maxSide > 0 && Math.max(w, h) > maxSide) {
+          const s = maxSide / Math.max(w, h);
+          w = Math.max(1, Math.round(w * s));
+          h = Math.max(1, Math.round(h * s));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (outMime === 'image/jpeg') {
+          ctx.fillStyle = bgHex;
+          ctx.fillRect(0, 0, w, h);
+        }
+        ctx.drawImage(item.img, 0, 0, w, h);
+
+        const blob = await new Promise((res) => canvas.toBlob(res, outMime, q));
+        if (!blob) throw new Error('conversion impossible (' + item.file.name + ')');
+        const outUrl = trackConvOut(blob);
+        const outBytes = new Uint8Array(await blob.arrayBuffer());
+        const outHash = await sha256Hex(outBytes);
+
+        const base = item.file.name.replace(/\.[^.]+$/, '');
+        const suggestedBase = base;
+
+        const facts = el('ul', { class: 'facts' });
+        factRow(facts, 'Conversion', item.file.type.replace('image/', '').toUpperCase() + ' → ' + outLabel);
+        factRow(facts, 'Dimensions', w + ' × ' + h + ' px');
+        factRow(facts, 'Taille', fmtBytes(item.file.size) + ' → ' + fmtBytes(blob.size));
+
+        const dl = el('a', { class: 'btn', href: outUrl, download: sanitizeName(suggestedBase) + ext, text: 'Télécharger' });
+        const nameInput = el('input', { type: 'text', maxlength: '100', 'aria-label': 'Nom du fichier pour ' + item.file.name });
+        nameInput.value = suggestedBase;
+        nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
+        downloadLinks.push(dl);
+        shareEntries.push({ blob, nameInput, ext, mime: outMime });
+
+        const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
+        if (canShareFile(new File([blob], sanitizeName(suggestedBase) + ext, { type: outMime }))) {
+          shareBtn.addEventListener('click', () => shareBlob(blob, sanitizeName(nameInput.value) + ext, outMime));
+        } else {
+          shareBtn.hidden = true;
+        }
+
+        listEl.append(el('article', { class: 'batch-card' }, [
+          el('div', { class: 'batch-card-head' }, [
+            el('h3', { text: item.file.name }),
+            el('span', { class: 'count', text: outLabel + ' · ' + fmtBytes(blob.size) })
+          ]),
+          el('div', { class: 'grid' }, [
+            el('div', null, [el('img', { class: 'thumb', src: outUrl, alt: 'Copie convertie de ' + item.file.name })]),
+            el('div', null, [facts])
+          ]),
+          el('p', { class: 'hash', text: 'Copie · SHA-256 ' + shortHash(outHash), title: outHash }),
+          el('div', { class: 'actions', style: 'margin-top:0' }, [
+            dl, shareBtn,
+            el('div', { class: 'namebox' }, [nameInput, el('span', { class: 'name', text: ext })])
+          ])
+        ]));
+
+        logAction({
+          action: 'Conversion ' + outLabel,
+          fichier: item.file.name,
+          detail: item.file.type.replace('image/', '').toUpperCase() + ' → ' + outLabel + ' · SHA-256 ' + outHash + ' · ' + w + '×' + h
+        });
+      }
+
+      $('convResultCount').textContent = downloadLinks.length + (downloadLinks.length > 1 ? ' fichiers convertis' : ' fichier converti');
+      $('convBatchBar').hidden = downloadLinks.length < 2;
+      $('convDownloadAll').onclick = () => {
+        downloadLinks.forEach((a, i) => setTimeout(() => a.click(), i * 250));
+      };
+      const shareAllBtn = $('convShareAll');
+      const buildAllFiles = () => shareEntries.map((s) => new File([s.blob], sanitizeName(s.nameInput.value) + s.ext, { type: s.mime }));
+      if (shareEntries.length >= 2 && canShareFiles(buildAllFiles())) {
+        shareAllBtn.hidden = false;
+        shareAllBtn.onclick = async () => {
+          try {
+            const files = buildAllFiles();
+            await navigator.share({ files, title: files.length + ' images converties' });
+          } catch (err) { /* cancelled or unsupported */ }
+        };
+      } else {
+        shareAllBtn.hidden = true;
+      }
+
+      $('convResult').hidden = false;
+      if ($('convResult').scrollIntoView) $('convResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      showError('Convert', 'Impossible de convertir les images : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+    }
+  }
+
+  function wireConvert() {
+    $('convFormat').addEventListener('change', renderConvQueue);
+    $('convQuality').addEventListener('input', () => { $('convQualityOut').textContent = $('convQuality').value + ' %'; });
+    $('convClearAll').addEventListener('click', clearConvItems);
+    $('convForm').addEventListener('submit', applyConvert);
+  }
+
+  const TAB_ORDER = ['extract', 'strip', 'add', 'edit', 'convert'];
   TAB_ORDER.forEach((name, idx) => {
     const tab = $('tab-' + name);
     tab.addEventListener('click', () => selectTab(name));
@@ -4141,6 +4419,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   wireDrop('dropStrip', 'pickStrip', 'fileStrip', handleStripFiles, true);
   wireDrop('dropAdd', 'pickAdd', 'fileAdd', handleAddFiles, true);
   wireDrop('dropEdit', 'pickEdit', 'fileEdit', handleEditFiles, true);
+  wireDrop('dropConvert', 'pickConvert', 'fileConvert', handleConvertFiles, true);
   $('metaQuery').addEventListener('input', filterMetadata);
   $('copyMeta').addEventListener('click', copyMetadata);
   $('exportMeta').addEventListener('click', exportMetadata);
@@ -4155,6 +4434,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   wireZones();
   wireCrop();
   wireEdit();
+  wireConvert();
   wireGpsTools();
   $('journalExport').addEventListener('click', exportJournal);
   $('journalClear').addEventListener('click', clearJournal);
