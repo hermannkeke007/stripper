@@ -765,6 +765,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       <div class="actions" style="margin-top:18px" id="addBatchBar" hidden>
         <span class="count" id="addResultCount"></span>
         <button class="btn" id="addDownloadAll" type="button">Tout télécharger</button>
+        <button class="btn ghost" id="addShareAll" type="button" hidden>Tout partager</button>
       </div>
       <div class="batch-results" id="addResultsList"></div>
       <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur une image, puis « Enregistrer l'image sous ».</p>
@@ -2561,6 +2562,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     listEl.textContent = '';
     const allWarnings = [];
     const downloadLinks = [];
+    const shareEntries = [];
     const x = exifFromForm(parsed.f);
     const tiff = buildTiff(x.ifd0, x.exif, x.gps);
 
@@ -2620,6 +2622,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         nameInput.value = suggestedBase;
         nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
         downloadLinks.push(dl);
+        shareEntries.push({ blob: outBlob, nameInput, ext, mime });
 
         const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
         const testFile = new File([outBlob], sanitizeName(suggestedBase) + ext, { type: mime });
@@ -2665,6 +2668,19 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       $('addDownloadAll').onclick = () => {
         downloadLinks.forEach((a, i) => setTimeout(() => a.click(), i * 250));
       };
+      const shareAllBtn = $('addShareAll');
+      const buildAllFiles = () => shareEntries.map((s) => new File([s.blob], sanitizeName(s.nameInput.value) + s.ext, { type: s.mime }));
+      if (shareEntries.length >= 2 && canShareFiles(buildAllFiles())) {
+        shareAllBtn.hidden = false;
+        shareAllBtn.onclick = async () => {
+          try {
+            const files = buildAllFiles();
+            await navigator.share({ files, title: files.length + ' photos' });
+          } catch (e) { /* cancelled by user or unsupported */ }
+        };
+      } else {
+        shareAllBtn.hidden = true;
+      }
       $('addResult').hidden = false;
       if ($('addResult').scrollIntoView) $('addResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
@@ -2707,10 +2723,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
   /* ---------- Share API & Smart GPS helpers ---------- */
 
-  function canShareFile(file) {
+  function canShareFiles(files) {
     try {
-      return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      return !!(navigator.share && navigator.canShare && navigator.canShare({ files }));
     } catch (e) { return false; }
+  }
+
+  function canShareFile(file) {
+    return canShareFiles([file]);
   }
 
   async function shareBlob(blob, filename, mime) {
