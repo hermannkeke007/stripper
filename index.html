@@ -262,7 +262,7 @@ h2.sec { font-size: 17px; margin: 0 0 4px; text-wrap: balance; }
 }
 .fields legend { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 0 6px; }
 .fields label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
-.fields input {
+.fields input, .fields select {
   font: inherit;
   color: var(--fg);
   background: var(--bg);
@@ -688,8 +688,25 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     <div id="addWarn"></div>
     <form id="addForm" class="form" hidden>
       <fieldset class="fields" id="cropBox">
-        <legend>Rogner la photo sélectionnée (optionnel)</legend>
+        <legend>Modifier et rogner la photo sélectionnée (optionnel)</legend>
         <div class="crop-wrap">
+          <div class="ratio-row" role="group" aria-label="Rotation et miroir">
+            <span class="count">Image :</span>
+            <button class="ratio-btn" id="btnRotL" type="button">↺ −90°</button>
+            <button class="ratio-btn" id="btnRotR" type="button">↻ +90°</button>
+            <button class="ratio-btn" id="btnFlipH" type="button" aria-pressed="false">↔ Miroir H</button>
+            <button class="ratio-btn" id="btnFlipV" type="button" aria-pressed="false">↕ Miroir V</button>
+            <button class="ratio-btn" id="btnGray" type="button" aria-pressed="false">Noir &amp; blanc</button>
+            <button class="ratio-btn" id="btnAdjReset" type="button">Réinitialiser les retouches</button>
+          </div>
+          <div class="grid" style="gap:10px">
+            <label>Luminosité
+              <span class="range-row"><input id="fBright" type="range" min="50" max="150" step="5" value="100" aria-describedby="fBrightOut"><output id="fBrightOut" for="fBright">100 %</output></span>
+            </label>
+            <label>Contraste
+              <span class="range-row"><input id="fContrast" type="range" min="50" max="150" step="5" value="100" aria-describedby="fContrastOut"><output id="fContrastOut" for="fContrast">100 %</output></span>
+            </label>
+          </div>
           <p class="hint" style="margin:0">Glissez sur la photo pour définir la zone à conserver avant l’ajout de l’horodatage.</p>
           <div class="ratio-row" role="group" aria-label="Format de recadrage">
             <span class="count">Ratio :</span>
@@ -710,6 +727,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <legend>Date et heure de prise de vue</legend>
         <label>Date <input id="fDate" type="date"></label>
         <label>Heure <input id="fTime" type="time" step="1"></label>
+        <div class="gps-tools">
+          <button class="btn ghost" id="btnNow" type="button">Maintenant</button>
+          <button class="btn ghost" id="btnMinusHour" type="button">−1 h</button>
+          <button class="btn ghost" id="btnPlusHour" type="button">+1 h</button>
+          <button class="btn ghost" id="btnOrigDate" type="button">Date d’origine</button>
+        </div>
       </fieldset>
       <fieldset class="fields">
         <legend>Position GPS</legend>
@@ -738,6 +761,17 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <label class="check"><input id="fStamp" type="checkbox"> Afficher le bandeau date, position et adresse</label>
         <label>Opacité du fond
           <span class="range-row"><input id="fOpacity" type="range" min="10" max="90" step="5" value="40" aria-describedby="fOpacityOut"><output id="fOpacityOut" for="fOpacity">40 %</output></span>
+        </label>
+        <label>Taille du texte
+          <span class="range-row"><input id="fStampSize" type="range" min="0.7" max="2.0" step="0.1" value="1.0" aria-describedby="fStampSizeOut"><output id="fStampSizeOut" for="fStampSize">1,0×</output></span>
+        </label>
+        <label>Position sur l’image
+          <select id="fStampPos">
+            <option value="bl">Bas gauche</option>
+            <option value="br">Bas droite</option>
+            <option value="tl">Haut gauche</option>
+            <option value="tr">Haut droite</option>
+          </select>
         </label>
         <label>Texte libre <input id="fLabel" type="text" maxlength="80" placeholder="REP"></label>
         <label>Adresse <input id="fAddr" type="text" maxlength="120" placeholder="401 Rue Aoua Kéïta, Abidjan"></label>
@@ -2330,21 +2364,37 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     return lines;
   }
 
-  // Live text preview under the stamp checkbox, so the user sees what the band will contain.
-  function updateStampPreview() {
+  function currentStampData() {
     const v = (id) => $(id).value.trim();
     const num = (s) => Number(s.replace(',', '.'));
     const date = v('fDate');
     let time = v('fTime');
     if (time && time.length === 5) time += ':00';
-    const f = { dt: date ? date.replace(/-/g, ':') + ' ' + (time || '00:00:00') : '', addr: v('fAddr'), label: v('fLabel') };
+    const f = {
+      dt: date ? date.replace(/-/g, ':') + ' ' + (time || '00:00:00') : '',
+      addr: v('fAddr'),
+      label: v('fLabel'),
+      opacity: Number($('fOpacity').value) / 100,
+      stampPos: $('fStampPos').value || 'bl',
+      stampScale: Number($('fStampSize').value) || 1
+    };
     const lat = v('fLat') ? num(v('fLat')) : NaN;
     const lon = v('fLon') ? num(v('fLon')) : NaN;
     if (isFinite(lat) && isFinite(lon)) { f.lat = lat; f.lon = lon; }
+    return f;
+  }
+
+  // Live text preview under the stamp checkbox, plus live overlay on the photo canvas.
+  function updateStampPreview() {
+    const f = currentStampData();
     const lines = stampLinesFrom(f);
     $('stampPreview').textContent = lines.length
       ? 'Texte du bandeau : ' + lines.join('  ·  ')
       : 'Renseignez la date, la position ou l’adresse pour voir le texte du bandeau.';
+    $('fStampSizeOut').textContent = f.stampScale.toFixed(1).replace('.', ',') + '×';
+    if (!cropDrag && typeof drawCropPreview === 'function' && addItems[addActiveIndex]) {
+      drawCropPreview();
+    }
   }
 
   function showOpacity() { $('fOpacityOut').textContent = $('fOpacity').value + ' %'; }
@@ -2382,9 +2432,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const font = (s) => '600 ' + s + 'px "Roboto Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
     const widthAt = (s) => { ctx.font = font(s); return Math.max(...lines.map((l) => ctx.measureText(l).width)); };
 
-    // Size follows the photo height, then shrinks until the longest line fits: text is never squeezed.
-    // Size follows the photo height, like the timestamp band of field photos (about 1.7 % of the height).
-    let size = Math.max(11, Math.round(h * 0.017));
+    // Size follows the photo height (about 1.7 % × user scale), then shrinks until the longest line fits.
+    const sc = f.stampScale && isFinite(f.stampScale) ? f.stampScale : 1;
+    let size = Math.max(10, Math.round(h * 0.017 * sc));
     while (size > 8 && widthAt(size) > w * 0.9 - size * 1.1) size--;
     const widest = widthAt(size);
 
@@ -2394,8 +2444,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const lineH = Math.round(size * 1.3);
     const boxW = Math.round(widest + padX * 2);
     const boxH = Math.round(padY * 2 + (lines.length - 1) * lineH + size * 1.15);
-    const x = margin;
-    const y = h - boxH - margin;
+    const pos = f.stampPos || 'bl';
+    const x = (pos === 'br' || pos === 'tr') ? w - boxW - margin : margin;
+    const y = (pos === 'tl' || pos === 'tr') ? margin : h - boxH - margin;
 
     // Square corners, as on the timestamp overlays of field photos.
     ctx.fillStyle = 'rgba(0, 0, 0, ' + (f.opacity !== undefined ? f.opacity : 0.4) + ')';
@@ -2450,6 +2501,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       make: v('fMake'), model: v('fModel'), artist: v('fArtist'), copy: v('fCopy'), desc: v('fDesc'),
       addr: v('fAddr'), label: v('fLabel'), stamp: $('fStamp').checked,
       opacity: Number($('fOpacity').value) / 100,
+      stampPos: $('fStampPos').value || 'bl',
+      stampScale: Number($('fStampSize').value) || 1,
       dt: date ? date.replace(/-/g, ':') + ' ' + (time || '00:00:00') : '',
       time
     };
@@ -2517,7 +2570,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         'aria-current': idx === addActiveIndex ? 'true' : 'false'
       }, [
         el('img', { src: it.url, alt: it.file.name }),
-        ...(it.crop ? [el('span', { class: 't-badge', text: 'Rognée' })] : []),
+        ...(it.crop || itemEdited(it) ? [el('span', { class: 't-badge', text: it.crop ? 'Rognée' : 'Modifiée' })] : []),
         el('span', { class: 't-name', text: it.file.name }),
         (() => {
           const del = el('button', { class: 't-del', type: 'button', 'aria-label': 'Retirer ' + it.file.name, text: '×' });
@@ -2603,16 +2656,72 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     };
   }
 
+  function itemEdited(it) {
+    return !!(it.rot || it.flipH || it.flipV || it.brightness !== 100 || it.contrast !== 100 || it.gray);
+  }
+  function orientedSize(it) {
+    const swap = it.rot === 90 || it.rot === 270;
+    return { w: swap ? it.img.naturalHeight : it.img.naturalWidth, h: swap ? it.img.naturalWidth : it.img.naturalHeight };
+  }
+  function applyAdjustments(ctx, w, h, it) {
+    if (it.brightness === 100 && it.contrast === 100 && !it.gray) return;
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const bFactor = it.brightness / 100;
+    const cFactor = it.contrast / 100;
+    const clamp = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
+    for (let i = 0; i < d.length; i += 4) {
+      let r = ((d[i] * bFactor - 128) * cFactor) + 128;
+      let g = ((d[i + 1] * bFactor - 128) * cFactor) + 128;
+      let b = ((d[i + 2] * bFactor - 128) * cFactor) + 128;
+      if (it.gray) {
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        r = g = b = lum;
+      }
+      d[i] = clamp(r);
+      d[i + 1] = clamp(g);
+      d[i + 2] = clamp(b);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+  function renderTransformed(it, canvas, targetW, targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    const swap = it.rot === 90 || it.rot === 270;
+    ctx.save();
+    ctx.translate(targetW / 2, targetH / 2);
+    ctx.rotate((it.rot * Math.PI) / 180);
+    ctx.scale(it.flipH ? -1 : 1, it.flipV ? -1 : 1);
+    const dw = swap ? targetH : targetW;
+    const dh = swap ? targetW : targetH;
+    ctx.drawImage(it.img, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+    applyAdjustments(ctx, targetW, targetH, it);
+    return ctx;
+  }
+  function syncEditControls() {
+    const cur = addItems[addActiveIndex];
+    if (!cur) return;
+    $('btnFlipH').setAttribute('aria-pressed', String(!!cur.flipH));
+    $('btnFlipV').setAttribute('aria-pressed', String(!!cur.flipV));
+    $('btnGray').setAttribute('aria-pressed', String(!!cur.gray));
+    $('fBright').value = String(cur.brightness);
+    $('fBrightOut').textContent = cur.brightness + ' %';
+    $('fContrast').value = String(cur.contrast);
+    $('fContrastOut').textContent = cur.contrast + ' %';
+  }
+
   function drawCropPreview(draft) {
     const c = $('cropCanvas');
     const cur = addItems[addActiveIndex];
     if (!cur || !cur.img) return;
-    const img = cur.img;
-    const scale = Math.min(1, 1000 / img.naturalWidth);
-    c.width = Math.round(img.naturalWidth * scale);
-    c.height = Math.round(img.naturalHeight * scale);
-    const ctx = c.getContext('2d');
-    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const os = orientedSize(cur);
+    const scale = Math.min(1, 1000 / os.w);
+    const cw = Math.round(os.w * scale);
+    const ch = Math.round(os.h * scale);
+    const ctx = renderTransformed(cur, c, cw, ch);
+    syncEditControls();
 
     const active = draft || cur.crop;
     if (active && active.w > 2 && active.h > 2) {
@@ -2625,20 +2734,49 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.strokeRect(rx, ry, rw, rh);
-      $('cropInfo').textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px → ' + active.w + ' × ' + active.h + ' px';
+      if ($('fStamp').checked) {
+        ctx.save();
+        ctx.translate(rx, ry);
+        drawStamp(ctx, rw, rh, currentStampData());
+        ctx.restore();
+      }
+      $('cropInfo').textContent = os.w + ' × ' + os.h + ' px → ' + active.w + ' × ' + active.h + ' px';
     } else {
-      $('cropInfo').textContent = 'Image entière (' + img.naturalWidth + ' × ' + img.naturalHeight + ' px)';
+      if ($('fStamp').checked) {
+        drawStamp(ctx, c.width, c.height, currentStampData());
+      }
+      $('cropInfo').textContent = 'Image entière (' + os.w + ' × ' + os.h + ' px)';
     }
   }
 
   function cropPoint(e) {
     const c = $('cropCanvas');
-    const img = addItems[addActiveIndex].img;
+    const os = orientedSize(addItems[addActiveIndex]);
     const r = c.getBoundingClientRect();
     return {
-      x: Math.min(img.naturalWidth, Math.max(0, (e.clientX - r.left) * (img.naturalWidth / r.width))),
-      y: Math.min(img.naturalHeight, Math.max(0, (e.clientY - r.top) * (img.naturalHeight / r.height)))
+      x: Math.min(os.w, Math.max(0, (e.clientX - r.left) * (os.w / r.width))),
+      y: Math.min(os.h, Math.max(0, (e.clientY - r.top) * (os.h / r.height)))
     };
+  }
+
+  function setDateInputs(dtObj) {
+    $('fDate').value = dtObj.getFullYear() + '-' + pad2(dtObj.getMonth() + 1) + '-' + pad2(dtObj.getDate());
+    $('fTime').value = pad2(dtObj.getHours()) + ':' + pad2(dtObj.getMinutes()) + ':' + pad2(dtObj.getSeconds());
+    updateStampPreview();
+  }
+
+  function shiftDateHours(deltaH) {
+    const dStr = $('fDate').value;
+    const tStr = $('fTime').value || '00:00:00';
+    let base = new Date();
+    if (dStr) {
+      const [y, mo, da] = dStr.split('-').map(Number);
+      const [hh, mm, ss] = tStr.split(':').map((n) => Number(n) || 0);
+      base = new Date(y, mo - 1, da, hh, mm, ss);
+    }
+    if (isNaN(base.getTime())) base = new Date();
+    base.setHours(base.getHours() + deltaH);
+    setDateInputs(base);
   }
 
   function wireCrop() {
@@ -2651,13 +2789,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     });
     c.addEventListener('pointermove', (e) => {
       if (!cropDrag || !addItems[addActiveIndex]) return;
-      const img = addItems[addActiveIndex].img;
-      drawCropPreview(cropRectWithRatio(cropDrag, cropPoint(e), img.naturalWidth, img.naturalHeight, cropRatio));
+      const os = orientedSize(addItems[addActiveIndex]);
+      drawCropPreview(cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, cropRatio));
     });
     c.addEventListener('pointerup', (e) => {
       if (!cropDrag || !addItems[addActiveIndex]) return;
       const cur = addItems[addActiveIndex];
-      const z = cropRectWithRatio(cropDrag, cropPoint(e), cur.img.naturalWidth, cur.img.naturalHeight, cropRatio);
+      const os = orientedSize(cur);
+      const z = cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, cropRatio);
       cropDrag = null;
       cur.crop = (z.w >= 16 && z.h >= 16) ? z : null;
       renderAddQueue();
@@ -2669,10 +2808,78 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       cur.crop = null;
       renderAddQueue();
     });
-    document.querySelectorAll('#cropBox .ratio-btn').forEach((btn) => {
+    $('btnRotL').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.rot = (cur.rot + 270) % 360;
+      cur.crop = null;
+      renderAddQueue();
+    });
+    $('btnRotR').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.rot = (cur.rot + 90) % 360;
+      cur.crop = null;
+      renderAddQueue();
+    });
+    $('btnFlipH').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.flipH = !cur.flipH;
+      drawCropPreview();
+    });
+    $('btnFlipV').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.flipV = !cur.flipV;
+      drawCropPreview();
+    });
+    $('btnGray').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.gray = !cur.gray;
+      drawCropPreview();
+    });
+    $('fBright').addEventListener('input', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.brightness = Number($('fBright').value);
+      drawCropPreview();
+    });
+    $('fContrast').addEventListener('input', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.contrast = Number($('fContrast').value);
+      drawCropPreview();
+    });
+    $('btnAdjReset').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.rot = 0; cur.flipH = false; cur.flipV = false;
+      cur.brightness = 100; cur.contrast = 100; cur.gray = false;
+      cur.crop = null;
+      renderAddQueue();
+    });
+    $('btnNow').addEventListener('click', () => setDateInputs(new Date()));
+    $('btnMinusHour').addEventListener('click', () => shiftDateHours(-1));
+    $('btnPlusHour').addEventListener('click', () => shiftDateHours(1));
+    $('btnOrigDate').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      const rows = cur.rows || [];
+      const get = (name) => { const r = rows.find((x) => x.name === name); return r ? r.value : ''; };
+      const dt = get('Date de prise de vue') || get('Date de modification');
+      const m = dt.match(/(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+      if (m) {
+        $('fDate').value = m[1] + '-' + m[2] + '-' + m[3];
+        $('fTime').value = m[4] + ':' + m[5] + ':' + m[6];
+        updateStampPreview();
+      }
+    });
+    document.querySelectorAll('#cropBox .ratio-btn[data-ratio]').forEach((btn) => {
       btn.addEventListener('click', () => {
         cropRatio = Number(btn.getAttribute('data-ratio') || '0');
-        document.querySelectorAll('#cropBox .ratio-btn').forEach((b) => {
+        document.querySelectorAll('#cropBox .ratio-btn[data-ratio]').forEach((b) => {
           b.setAttribute('aria-pressed', String(b === btn));
         });
       });
@@ -2712,7 +2919,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           URL.revokeObjectURL(url);
           throw decErr;
         }
-        addItems.push({ file, rows: orig, img, url, crop: null });
+        addItems.push({ file, rows: orig, img, url, crop: null, rot: 0, flipH: false, flipV: false, brightness: 100, contrast: 100, gray: false });
       } catch (err) {
         errors.push(rawFile.name + ' : ' + (err && err.message ? err.message : 'erreur inconnue'));
       }
@@ -2757,17 +2964,20 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           allWarnings.push(item.file.name + ' — ' + wList.join(' '));
         }
 
-        const img = item.img;
+        const os = orientedSize(item);
         const sx = item.crop ? item.crop.x : 0;
         const sy = item.crop ? item.crop.y : 0;
-        const sw = item.crop ? item.crop.w : img.naturalWidth;
-        const sh = item.crop ? item.crop.h : img.naturalHeight;
+        const sw = item.crop ? item.crop.w : os.w;
+        const sh = item.crop ? item.crop.h : os.h;
+
+        const baseCanvas = document.createElement('canvas');
+        renderTransformed(item, baseCanvas, os.w, os.h);
 
         const canvas = document.createElement('canvas');
         canvas.width = sw;
         canvas.height = sh;
         const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        ctx.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
         // Visible stamp: burned into the pixels AFTER cropping so it fits the final frame.
         if (parsed.f.stamp) {
@@ -3010,6 +3220,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     try {
       const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
       if (typeof p.opacity === 'number') $('fOpacity').value = p.opacity;
+      if (typeof p.stampScale === 'number') $('fStampSize').value = p.stampScale;
+      if (typeof p.stampPos === 'string') $('fStampPos').value = p.stampPos;
       if (typeof p.quality === 'number') $('addQuality').value = p.quality;
       if (typeof p.stamp === 'boolean') $('fStamp').checked = p.stamp;
       if (typeof p.addr === 'string') $('fAddr').value = p.addr;
@@ -3022,6 +3234,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify({
         opacity: Number($('fOpacity').value),
+        stampScale: Number($('fStampSize').value),
+        stampPos: $('fStampPos').value,
         quality: Number($('addQuality').value),
         stamp: $('fStamp').checked,
         addr: $('fAddr').value,
