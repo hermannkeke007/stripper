@@ -589,6 +589,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         </div>
       </fieldset>
       <label class="check"><input id="keepExif" type="checkbox"> Garder la date, le fabricant et le modèle, retirer GPS et données privées (JPEG)</label>
+      <div class="actions" style="margin-top:12px">
+        <label for="stripQuality" class="count">Qualité JPEG / WebP :</label>
+        <span class="range-row" style="min-width:180px;max-width:260px;flex:1 1 180px"><input id="stripQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="stripQualityOut"><output id="stripQualityOut" for="stripQuality">92 %</output></span>
+      </div>
       <div class="actions">
         <a class="btn" id="download" href="#" download>Télécharger la copie propre</a>
         <div class="namebox"><input id="outBase" type="text" maxlength="100" aria-label="Nom du fichier"><span class="name" id="outExt"></span></div>
@@ -671,6 +675,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <label>Texte libre <input id="fLabel" type="text" maxlength="80" placeholder="REP"></label>
         <label>Adresse <input id="fAddr" type="text" maxlength="120" placeholder="401 Rue Aoua Kéïta, Abidjan"></label>
         <p class="hint" id="stampPreview" style="grid-column: 1 / -1"></p>
+      </fieldset>
+      <fieldset class="fields">
+        <legend>Export</legend>
+        <label>Qualité JPEG (sans effet sur PNG)
+          <span class="range-row"><input id="addQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="addQualityOut"><output id="addQualityOut" for="addQuality">92 %</output></span>
+        </label>
       </fieldset>
       <div class="actions">
         <button class="btn" id="addSubmitBtn" type="submit">Créer la copie avec ces métadonnées</button>
@@ -1342,7 +1352,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       canvas.height = h;
       canvas.getContext('2d').drawImage(img, 0, 0);
       pixelateZones(canvas.getContext('2d'), stripZones);
-      const blob = await new Promise((res) => canvas.toBlob(res, file.type, 0.92));
+      const stripQ = Number($('stripQuality').value) / 100;
+      const blob = await new Promise((res) => canvas.toBlob(res, file.type, stripQ));
       if (!blob) throw new Error('réencodage impossible dans ce navigateur');
 
       // Optional: keep the date and device from the original, but never the position.
@@ -1547,6 +1558,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     $('zoneClear').addEventListener('click', () => { stripZones = []; drawZonePreview(); });
     $('zoneApply').addEventListener('click', () => { if (stripSource) handleStrip(stripSource.file); });
     $('keepExif').addEventListener('change', () => { if (stripSource) handleStrip(stripSource.file); });
+    $('stripQuality').addEventListener('input', () => { $('stripQualityOut').textContent = $('stripQuality').value + ' %'; });
+    $('stripQuality').addEventListener('change', () => { if (stripSource) handleStrip(stripSource.file); });
   }
 
   /* ---------- Journal: what was done, kept in this browser ---------- */
@@ -1819,6 +1832,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   }
 
   function showOpacity() { $('fOpacityOut').textContent = $('fOpacity').value + ' %'; }
+  function showQuality() {
+    $('stripQualityOut').textContent = $('stripQuality').value + ' %';
+    $('addQualityOut').textContent = $('addQuality').value + ' %';
+  }
 
   // Theme: automatic (follows the phone), light or dark. Remembered in this browser only.
   const THEME_KEY = 'metadata-stripper:theme';
@@ -2239,7 +2256,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         const isPng = item.file.type === 'image/png';
         const mime = isPng ? 'image/png' : 'image/jpeg';
         const ext = isPng ? '.png' : '.jpg';
-        const clean = await new Promise((res) => canvas.toBlob(res, mime, 0.92));
+        const addQ = Number($('addQuality').value) / 100;
+        const clean = await new Promise((res) => canvas.toBlob(res, mime, addQ));
         if (!clean) throw new Error('réencodage impossible dans ce navigateur (' + item.file.name + ')');
 
         const cleanBytes = new Uint8Array(await clean.arrayBuffer());
@@ -2362,6 +2380,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     try {
       const p = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
       if (typeof p.opacity === 'number') $('fOpacity').value = p.opacity;
+      if (typeof p.quality === 'number') $('addQuality').value = p.quality;
       if (typeof p.stamp === 'boolean') $('fStamp').checked = p.stamp;
       if (typeof p.addr === 'string') $('fAddr').value = p.addr;
       if (typeof p.label === 'string') $('fLabel').value = p.label;
@@ -2373,6 +2392,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify({
         opacity: Number($('fOpacity').value),
+        quality: Number($('addQuality').value),
         stamp: $('fStamp').checked,
         addr: $('fAddr').value,
         label: $('fLabel').value,
@@ -2405,9 +2425,23 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     });
   }
 
-  $('tab-extract').addEventListener('click', () => selectTab('extract'));
-  $('tab-strip').addEventListener('click', () => selectTab('strip'));
-  $('tab-add').addEventListener('click', () => selectTab('add'));
+  const TAB_ORDER = ['extract', 'strip', 'add'];
+  TAB_ORDER.forEach((name, idx) => {
+    const tab = $('tab-' + name);
+    tab.addEventListener('click', () => selectTab(name));
+    tab.addEventListener('keydown', (e) => {
+      let next = -1;
+      if (e.key === 'ArrowRight') next = (idx + 1) % TAB_ORDER.length;
+      else if (e.key === 'ArrowLeft') next = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = TAB_ORDER.length - 1;
+      if (next >= 0) {
+        e.preventDefault();
+        selectTab(TAB_ORDER[next]);
+        $('tab-' + TAB_ORDER[next]).focus();
+      }
+    });
+  });
   $('addForm').addEventListener('submit', applyAdd);
   $('addForm').addEventListener('input', updateStampPreview);
   $('addForm').addEventListener('input', savePrefs);
@@ -2419,7 +2453,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   $('exportMeta').addEventListener('click', exportMetadata);
   loadPrefs();
   showOpacity();
+  showQuality();
   $('fOpacity').addEventListener('input', showOpacity);
+  $('addQuality').addEventListener('input', showQuality);
   loadTheme();
   $('themeToggle').addEventListener('click', cycleTheme);
   loadJournal();
