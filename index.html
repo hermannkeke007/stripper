@@ -691,6 +691,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       </fieldset>
       <label class="check" style="margin-top:14px;display:inline-flex;align-items:center;gap:8px"><input id="keepExif" type="checkbox"> Garder la date, le fabricant et le modèle, retirer GPS et données privées (JPEG)</label>
       <div class="actions" style="margin-top:12px">
+        <label for="stripFormat" class="count">Format de sortie :</label>
+        <select id="stripFormat" style="font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 10px">
+          <option value="">Même format</option>
+          <option value="image/jpeg">JPEG (.jpg)</option>
+          <option value="image/png">PNG (.png)</option>
+          <option value="image/webp">WebP (.webp)</option>
+        </select>
         <label for="stripQuality" class="count">Qualité JPEG / WebP :</label>
         <span class="range-row" style="min-width:180px;max-width:260px;flex:1 1 180px"><input id="stripQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="stripQualityOut"><output id="stripQualityOut" for="stripQuality">92 %</output></span>
       </div>
@@ -926,6 +933,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       </fieldset>
       <fieldset class="fields">
         <legend>Export</legend>
+        <label>Format de sortie
+          <select id="eFormat">
+            <option value="">Même format</option>
+            <option value="image/jpeg">JPEG (.jpg)</option>
+            <option value="image/png">PNG (.png)</option>
+            <option value="image/webp">WebP (.webp)</option>
+          </select>
+        </label>
         <label>Qualité JPEG / WebP (sans effet sur PNG)
           <span class="range-row"><input id="eQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="eQualityOut"><output id="eQualityOut" for="eQuality">92 %</output></span>
         </label>
@@ -1814,23 +1829,35 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     if (it.outUrl) URL.revokeObjectURL(it.outUrl);
   }
 
+  function extForMime(mime, fallbackExt) {
+    if (mime === 'image/jpeg') return '.jpg';
+    if (mime === 'image/png') return '.png';
+    if (mime === 'image/webp') return '.webp';
+    return fallbackExt;
+  }
+
   async function processStripItem(item, shouldLog) {
     const img = item.img;
     const w = img.naturalWidth;
     const h = img.naturalHeight;
+    const outMime = $('stripFormat').value || item.file.type;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
+    if (outMime === 'image/jpeg' && item.file.type !== 'image/jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.drawImage(img, 0, 0);
     pixelateZones(ctx, item.zones);
     const stripQ = Number($('stripQuality').value) / 100;
-    const blob = await new Promise((res) => canvas.toBlob(res, item.file.type, stripQ));
+    const blob = await new Promise((res) => canvas.toBlob(res, outMime, stripQ));
     if (!blob) throw new Error('réencodage impossible dans ce navigateur (' + item.file.name + ')');
 
     let outBlob = blob;
     let keptExif = false;
-    if ($('keepExif').checked && item.file.type === 'image/jpeg') {
+    if ($('keepExif').checked && item.file.type === 'image/jpeg' && outMime === 'image/jpeg') {
       const tiff = findExifTiff(item.buf);
       if (tiff) {
         const raw = rawExifWithoutGps(tiff);
@@ -1842,9 +1869,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
     if (item.outUrl) URL.revokeObjectURL(item.outUrl);
     item.outBlob = outBlob;
+    item.outMime = outMime;
     item.outUrl = URL.createObjectURL(outBlob);
     const outBytes = new Uint8Array(await outBlob.arrayBuffer());
-    item.outFound = scanBlocks(outBytes, item.file.type);
+    item.outFound = scanBlocks(outBytes, outMime);
     item.outHash = await sha256Hex(outBytes);
     item.keptExif = keptExif;
 
@@ -1853,6 +1881,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         action: 'Suppression',
         fichier: item.file.name,
         detail: 'Original ' + item.origHash + ' → copie ' + item.outHash +
+          (outMime !== item.file.type ? ' · convertie en ' + outMime : '') +
           (item.zones.length ? ' · ' + item.zones.length + ' zone(s) pixélisée(s)' : '') +
           (keptExif ? ' · position GPS retirée, date et appareil gardés' : '')
       });
@@ -1916,7 +1945,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const shareEntries = [];
 
     stripItems.forEach((item) => {
-      const ext = item.file.name.includes('.') ? item.file.name.slice(item.file.name.lastIndexOf('.')) : '';
+      const origExt = item.file.name.includes('.') ? item.file.name.slice(item.file.name.lastIndexOf('.')) : '';
+      const outMime = item.outMime || item.file.type;
+      const ext = extForMime(outMime, origExt);
       const base = item.file.name.replace(/\.[^.]+$/, '');
       const suggestedBase = base + '_sans_metadonnees';
 
@@ -1937,12 +1968,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       nameInput.value = suggestedBase;
       nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
       downloadLinks.push(dl);
-      shareEntries.push({ blob: item.outBlob, nameInput, ext, mime: item.file.type });
+      shareEntries.push({ blob: item.outBlob, nameInput, ext, mime: outMime });
 
       const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
-      const testFile = new File([item.outBlob], sanitizeName(suggestedBase) + ext, { type: item.file.type });
+      const testFile = new File([item.outBlob], sanitizeName(suggestedBase) + ext, { type: outMime });
       if (canShareFile(testFile)) {
-        shareBtn.addEventListener('click', () => shareBlob(item.outBlob, sanitizeName(nameInput.value) + ext, item.file.type));
+        shareBtn.addEventListener('click', () => shareBlob(item.outBlob, sanitizeName(nameInput.value) + ext, outMime));
       } else {
         shareBtn.hidden = true;
       }
@@ -2241,6 +2272,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       }
     });
     $('keepExif').addEventListener('change', () => reprocessAllStrip(true));
+    $('stripFormat').addEventListener('change', () => reprocessAllStrip(false));
     $('stripQuality').addEventListener('input', () => { $('stripQualityOut').textContent = $('stripQuality').value + ' %'; });
     $('stripQuality').addEventListener('change', () => reprocessAllStrip(false));
     $('stripClearAll').addEventListener('click', clearStripItems);
@@ -3919,23 +3951,31 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         const baseCtx = renderTransformed(item, baseCanvas, os.w, os.h);
         if (item.pixels && item.pixels.length) applyRedactions(baseCtx, item.pixels, 1);
 
+        const outMime = $('eFormat').value || item.file.type;
         const canvas = document.createElement('canvas');
         canvas.width = sw;
         canvas.height = sh;
-        canvas.getContext('2d').drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        const outCtx = canvas.getContext('2d');
+        if (outMime === 'image/jpeg' && item.file.type !== 'image/jpeg') {
+          outCtx.fillStyle = '#ffffff';
+          outCtx.fillRect(0, 0, sw, sh);
+        }
+        outCtx.drawImage(baseCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
 
-        const blob = await new Promise((res) => canvas.toBlob(res, item.file.type, q));
+        const blob = await new Promise((res) => canvas.toBlob(res, outMime, q));
         if (!blob) throw new Error('réencodage impossible (' + item.file.name + ')');
         const outUrl = trackEditOut(blob);
         const outBytes = new Uint8Array(await blob.arrayBuffer());
         const outHash = await sha256Hex(outBytes);
 
-        const ext = item.file.name.includes('.') ? item.file.name.slice(item.file.name.lastIndexOf('.')) : '';
+        const origExt = item.file.name.includes('.') ? item.file.name.slice(item.file.name.lastIndexOf('.')) : '';
+        const ext = extForMime(outMime, origExt);
         const base = item.file.name.replace(/\.[^.]+$/, '');
         const suggestedBase = base + '_modifiee';
 
         const facts = el('ul', { class: 'facts' });
         factRow(facts, 'Dimensions', sw + ' × ' + sh + ' px' + (item.crop ? ' (rognée)' : ''));
+        factRow(facts, 'Format', outMime.replace('image/', '').toUpperCase());
         factRow(facts, 'Taille', fmtBytes(item.file.size) + ' → ' + fmtBytes(blob.size));
 
         const dl = el('a', { class: 'btn', href: outUrl, download: sanitizeName(suggestedBase) + ext, text: 'Télécharger' });
@@ -3943,11 +3983,11 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         nameInput.value = suggestedBase;
         nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
         downloadLinks.push(dl);
-        shareEntries.push({ blob, nameInput, ext, mime: item.file.type });
+        shareEntries.push({ blob, nameInput, ext, mime: outMime });
 
         const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
-        if (canShareFile(new File([blob], sanitizeName(suggestedBase) + ext, { type: item.file.type }))) {
-          shareBtn.addEventListener('click', () => shareBlob(blob, sanitizeName(nameInput.value) + ext, item.file.type));
+        if (canShareFile(new File([blob], sanitizeName(suggestedBase) + ext, { type: outMime }))) {
+          shareBtn.addEventListener('click', () => shareBlob(blob, sanitizeName(nameInput.value) + ext, outMime));
         } else {
           shareBtn.hidden = true;
         }
