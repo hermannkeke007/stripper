@@ -498,6 +498,55 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   color: var(--accent);
   overflow-wrap: anywhere;
 }
+.patch-list { display: grid; gap: 10px; margin-top: 8px; }
+.patch-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.patch-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.patch-item textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  resize: vertical;
+}
+.patch-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.patch-controls select, .patch-controls input[type="color"] {
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  padding: 3px 6px;
+  width: auto;
+}
+.patch-controls input[type="color"] { padding: 1px 2px; height: 28px; width: 38px; cursor: pointer; }
+.patch-controls input[type="range"] { width: 90px; accent-color: var(--accent); }
 .copy-inline {
   margin-left: 8px;
   padding: 2px 8px;
@@ -707,8 +756,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
               <span class="range-row"><input id="fContrast" type="range" min="50" max="150" step="5" value="100" aria-describedby="fContrastOut"><output id="fContrastOut" for="fContrast">100 %</output></span>
             </label>
           </div>
-          <p class="hint" style="margin:0">Glissez sur la photo pour définir la zone à conserver avant l’ajout de l’horodatage.</p>
-          <div class="ratio-row" role="group" aria-label="Format de recadrage">
+          <div class="ratio-row" role="group" aria-label="Outil sur la photo">
+            <span class="count">Outil :</span>
+            <button class="ratio-btn" id="modeCrop" type="button" aria-pressed="true">Rogner</button>
+            <button class="ratio-btn" id="modePatch" type="button" aria-pressed="false">Effacer / Écrire</button>
+          </div>
+          <p class="hint" id="canvasHint" style="margin:0">Glissez sur la photo pour définir la zone à conserver avant l’ajout de l’horodatage.</p>
+          <div class="ratio-row" id="ratioRow" role="group" aria-label="Format de recadrage">
             <span class="count">Ratio :</span>
             <button class="ratio-btn" type="button" data-ratio="" aria-pressed="true">Libre</button>
             <button class="ratio-btn" type="button" data-ratio="1" aria-pressed="false">1:1</button>
@@ -720,7 +774,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           <div class="actions" style="margin-top:0">
             <span class="count" id="cropInfo">Image entière</span>
             <button class="btn ghost" id="cropReset" type="button">Réinitialiser le recadrage</button>
+            <button class="btn ghost" id="patchClear" type="button" hidden>Effacer les zones texte</button>
           </div>
+          <div class="patch-list" id="patchList" hidden></div>
         </div>
       </fieldset>
       <fieldset class="fields">
@@ -2219,6 +2275,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   let addOutUrls = [];      // object URLs created for generated copies
   let cropRatio = 0;        // 0 = free, else width / height
   let cropDrag = null;      // { x, y } start point in natural pixels
+  let canvasMode = 'crop';  // 'crop' | 'patch'
 
   function freeAddOutUrls() { addOutUrls.forEach((u) => URL.revokeObjectURL(u)); addOutUrls = []; }
   function trackAddOut(blob) { const u = URL.createObjectURL(blob); addOutUrls.push(u); return u; }
@@ -2601,6 +2658,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     if (idx < 0 || idx >= addItems.length) return;
     addActiveIndex = idx;
     renderAddQueue();
+    renderPatchList();
   }
 
   function removeAddItem(idx) {
@@ -2613,6 +2671,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       addActiveIndex = addItems.length - 1;
     }
     renderAddQueue();
+    renderPatchList();
   }
 
   function clearAddItems() {
@@ -2622,6 +2681,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     addActiveIndex = -1;
     hideError('Add');
     renderAddQueue();
+    renderPatchList();
   }
 
   /* ---------- Crop canvas (Add tab) ---------- */
@@ -2657,7 +2717,184 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   }
 
   function itemEdited(it) {
-    return !!(it.rot || it.flipH || it.flipV || it.brightness !== 100 || it.contrast !== 100 || it.gray);
+    return !!(it.rot || it.flipH || it.flipV || it.brightness !== 100 || it.contrast !== 100 || it.gray || (it.patches && it.patches.length));
+  }
+
+  // Samples the average RGB color just outside a rectangle so erasing blends naturally.
+  function sampleEdgeColor(ctx, cw, ch, rx, ry, rw, rh) {
+    const pts = [];
+    const push = (x, y) => {
+      const ix = Math.max(0, Math.min(cw - 1, Math.round(x)));
+      const iy = Math.max(0, Math.min(ch - 1, Math.round(y)));
+      pts.push([ix, iy]);
+    };
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      push(rx + rw * t, ry - 3);
+      push(rx + rw * t, ry + rh + 3);
+      push(rx - 3, ry + rh * t);
+      push(rx + rw + 3, ry + rh * t);
+    }
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    for (const [x, y] of pts) {
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      sr += d[0]; sg += d[1]; sb += d[2]; n++;
+    }
+    if (!n) return '#000000';
+    const r = Math.round(sr / n), g = Math.round(sg / n), b = Math.round(sb / n);
+    return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+
+  function applyPatches(ctx, cw, ch, patches, scale, showOutline) {
+    if (!patches || !patches.length) return;
+    patches.forEach((p, idx) => {
+      const rx = Math.round(p.x * scale);
+      const ry = Math.round(p.y * scale);
+      const rw = Math.round(p.w * scale);
+      const rh = Math.round(p.h * scale);
+      if (rw < 2 || rh < 2) return;
+
+      // 1. Background cover / erase
+      if (p.bgMode === 'pixel') {
+        pixelateZones(ctx, [{ x: rx, y: ry, w: rw, h: rh }]);
+      } else if (p.bgMode === 'dark') {
+        const op = Number($('fOpacity').value) / 100;
+        ctx.fillStyle = 'rgba(0, 0, 0, ' + (isFinite(op) ? op : 0.45) + ')';
+        ctx.fillRect(rx, ry, rw, rh);
+      } else if (p.bgMode === 'custom') {
+        ctx.fillStyle = p.bg || '#000000';
+        ctx.fillRect(rx, ry, rw, rh);
+      } else {
+        // 'auto': sampled surrounding color
+        ctx.fillStyle = sampleEdgeColor(ctx, cw, ch, rx, ry, rw, rh);
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+
+      // 2. Replacement text in the exact same font as the timestamp overlay
+      const lines = (p.text || '').split('\n').map((s) => s.trimEnd()).filter((s, i, arr) => s.length || arr.length > 1);
+      const nonEmpty = lines.some((l) => l.length > 0);
+      if (nonEmpty) {
+        const font = (s) => '600 ' + s + 'px "Roboto Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace';
+        const widthAt = (s) => { ctx.font = font(s); return Math.max(...lines.map((l) => ctx.measureText(l).width)); };
+        const padX = Math.max(2, Math.round(Math.min(rw, rh) * 0.08));
+        const padY = Math.max(2, Math.round(Math.min(rw, rh) * 0.08));
+        const availW = Math.max(4, rw - padX * 2);
+        const availH = Math.max(4, rh - padY * 2);
+        const userScale = p.fontScale || 1;
+        let size = Math.max(8, Math.round((availH / Math.max(1, lines.length * 1.25)) * userScale));
+        while (size > 7 && (widthAt(size) > availW || lines.length * size * 1.25 > availH + 2)) size--;
+        const lineH = size * 1.25;
+        const totalTextH = lines.length * lineH;
+        const startY = ry + Math.max(padY, (rh - totalTextH) / 2);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rx, ry, rw, rh);
+        ctx.clip();
+        ctx.font = font(size);
+        ctx.fillStyle = p.color || '#ffffff';
+        ctx.textBaseline = 'top';
+        const align = p.align || 'left';
+        ctx.textAlign = align;
+        const tx = align === 'center' ? rx + rw / 2 : (align === 'right' ? rx + rw - padX : rx + padX);
+        lines.forEach((l, i) => ctx.fillText(l, tx, startY + i * lineH));
+        ctx.restore();
+      }
+
+      if (showOutline) {
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = '#5fb8d6';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#0b5f7a';
+        ctx.fillRect(rx, Math.max(0, ry - 15), 20, 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(idx + 1), rx + 10, Math.max(7, ry - 7));
+        ctx.restore();
+      }
+    });
+  }
+
+  function renderPatchList() {
+    const list = $('patchList');
+    const clearBtn = $('patchClear');
+    const cur = addItems[addActiveIndex];
+    list.textContent = '';
+    if (!cur || !cur.patches || !cur.patches.length) {
+      list.hidden = true;
+      clearBtn.hidden = true;
+      return;
+    }
+    list.hidden = false;
+    clearBtn.hidden = false;
+
+    cur.patches.forEach((p, idx) => {
+      const ta = el('textarea', { rows: '2', placeholder: 'Laissez vide pour juste effacer, ou tapez vos mentions…' });
+      ta.value = p.text;
+      ta.addEventListener('input', () => { p.text = ta.value; drawCropPreview(); });
+
+      const bgSel = el('select', { 'aria-label': 'Fond de la zone' }, [
+        el('option', { value: 'auto', text: 'Fond auto' }),
+        el('option', { value: 'dark', text: 'Bandeau sombre' }),
+        el('option', { value: 'custom', text: 'Couleur unie' }),
+        el('option', { value: 'pixel', text: 'Pixeliser' })
+      ]);
+      bgSel.value = p.bgMode;
+
+      const bgColor = el('input', { type: 'color', 'aria-label': 'Couleur du fond' });
+      bgColor.value = p.bg || '#000000';
+      bgColor.hidden = p.bgMode !== 'custom';
+
+      bgSel.addEventListener('change', () => {
+        p.bgMode = bgSel.value;
+        bgColor.hidden = p.bgMode !== 'custom';
+        drawCropPreview();
+      });
+      bgColor.addEventListener('input', () => { p.bg = bgColor.value; drawCropPreview(); });
+
+      const txtColor = el('input', { type: 'color', 'aria-label': 'Couleur du texte' });
+      txtColor.value = p.color || '#ffffff';
+      txtColor.addEventListener('input', () => { p.color = txtColor.value; drawCropPreview(); });
+
+      const alignSel = el('select', { 'aria-label': 'Alignement du texte' }, [
+        el('option', { value: 'left', text: 'Gauche' }),
+        el('option', { value: 'center', text: 'Centre' }),
+        el('option', { value: 'right', text: 'Droite' })
+      ]);
+      alignSel.value = p.align || 'left';
+      alignSel.addEventListener('change', () => { p.align = alignSel.value; drawCropPreview(); });
+
+      const sizeInput = el('input', { type: 'range', min: '0.5', max: '1.8', step: '0.1', 'aria-label': 'Taille du texte' });
+      sizeInput.value = String(p.fontScale || 1);
+      sizeInput.addEventListener('input', () => { p.fontScale = Number(sizeInput.value); drawCropPreview(); });
+
+      const delBtn = el('button', { class: 'ratio-btn', type: 'button', text: 'Supprimer' });
+      delBtn.addEventListener('click', () => {
+        cur.patches.splice(idx, 1);
+        renderPatchList();
+        renderAddQueue();
+      });
+
+      list.append(el('div', { class: 'patch-item' }, [
+        el('div', { class: 'patch-item-head' }, [
+          el('span', { text: 'Zone #' + (idx + 1) + ' (' + p.w + ' × ' + p.h + ' px)' }),
+          delBtn
+        ]),
+        ta,
+        el('div', { class: 'patch-controls' }, [
+          bgSel, bgColor,
+          el('span', { text: 'Texte :' }), txtColor,
+          alignSel,
+          el('span', { text: 'Taille :' }), sizeInput
+        ])
+      ]));
+    });
   }
   function orientedSize(it) {
     const swap = it.rot === 90 || it.rot === 270;
@@ -2722,8 +2959,20 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const ch = Math.round(os.h * scale);
     const ctx = renderTransformed(cur, c, cw, ch);
     syncEditControls();
+    applyPatches(ctx, cw, ch, cur.patches, scale, canvasMode === 'patch' && !draft);
 
-    const active = draft || cur.crop;
+    if (canvasMode === 'patch' && draft && draft.w > 2 && draft.h > 2) {
+      const rx = draft.x * scale, ry = draft.y * scale, rw = draft.w * scale, rh = draft.h * scale;
+      ctx.save();
+      ctx.fillStyle = 'rgba(95, 184, 214, 0.25)';
+      ctx.strokeStyle = '#5fb8d6';
+      ctx.lineWidth = 2;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
+
+    const active = (canvasMode === 'crop' ? draft : null) || cur.crop;
     if (active && active.w > 2 && active.h > 2) {
       const rx = active.x * scale, ry = active.y * scale, rw = active.w * scale, rh = active.h * scale;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
@@ -2790,18 +3039,54 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     c.addEventListener('pointermove', (e) => {
       if (!cropDrag || !addItems[addActiveIndex]) return;
       const os = orientedSize(addItems[addActiveIndex]);
-      drawCropPreview(cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, cropRatio));
+      const ratio = canvasMode === 'crop' ? cropRatio : 0;
+      drawCropPreview(cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, ratio));
     });
     c.addEventListener('pointerup', (e) => {
       if (!cropDrag || !addItems[addActiveIndex]) return;
       const cur = addItems[addActiveIndex];
       const os = orientedSize(cur);
-      const z = cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, cropRatio);
+      const ratio = canvasMode === 'crop' ? cropRatio : 0;
+      const z = cropRectWithRatio(cropDrag, cropPoint(e), os.w, os.h, ratio);
       cropDrag = null;
-      cur.crop = (z.w >= 16 && z.h >= 16) ? z : null;
-      renderAddQueue();
+      if (canvasMode === 'patch') {
+        if (z.w >= 12 && z.h >= 12) {
+          if (!cur.patches) cur.patches = [];
+          cur.patches.push({
+            x: z.x, y: z.y, w: z.w, h: z.h,
+            bgMode: 'dark', bg: '#000000', color: '#ffffff',
+            text: '', align: 'left', fontScale: 1
+          });
+          renderPatchList();
+          const lastTa = $('patchList').querySelector('.patch-item:last-child textarea');
+          if (lastTa) lastTa.focus();
+        }
+        renderAddQueue();
+      } else {
+        cur.crop = (z.w >= 16 && z.h >= 16) ? z : null;
+        renderAddQueue();
+      }
     });
     c.addEventListener('pointercancel', () => { cropDrag = null; drawCropPreview(); });
+    const setCanvasMode = (mode) => {
+      canvasMode = mode;
+      $('modeCrop').setAttribute('aria-pressed', String(mode === 'crop'));
+      $('modePatch').setAttribute('aria-pressed', String(mode === 'patch'));
+      $('ratioRow').hidden = mode !== 'crop';
+      $('canvasHint').textContent = mode === 'patch'
+        ? 'Glissez sur une zone (date, texte, plaque…) pour l’effacer et écrire vos propres mentions avec la même police.'
+        : 'Glissez sur la photo pour définir la zone à conserver avant l’ajout de l’horodatage.';
+      drawCropPreview();
+    };
+    $('modeCrop').addEventListener('click', () => setCanvasMode('crop'));
+    $('modePatch').addEventListener('click', () => setCanvasMode('patch'));
+    $('patchClear').addEventListener('click', () => {
+      const cur = addItems[addActiveIndex];
+      if (!cur) return;
+      cur.patches = [];
+      renderPatchList();
+      renderAddQueue();
+    });
     $('cropReset').addEventListener('click', () => {
       const cur = addItems[addActiveIndex];
       if (!cur) return;
@@ -2813,6 +3098,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       if (!cur) return;
       cur.rot = (cur.rot + 270) % 360;
       cur.crop = null;
+      cur.patches = [];
+      renderPatchList();
       renderAddQueue();
     });
     $('btnRotR').addEventListener('click', () => {
@@ -2820,6 +3107,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       if (!cur) return;
       cur.rot = (cur.rot + 90) % 360;
       cur.crop = null;
+      cur.patches = [];
+      renderPatchList();
       renderAddQueue();
     });
     $('btnFlipH').addEventListener('click', () => {
@@ -2858,6 +3147,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       cur.rot = 0; cur.flipH = false; cur.flipV = false;
       cur.brightness = 100; cur.contrast = 100; cur.gray = false;
       cur.crop = null;
+      cur.patches = [];
+      renderPatchList();
       renderAddQueue();
     });
     $('btnNow').addEventListener('click', () => setDateInputs(new Date()));
@@ -2919,7 +3210,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           URL.revokeObjectURL(url);
           throw decErr;
         }
-        addItems.push({ file, rows: orig, img, url, crop: null, rot: 0, flipH: false, flipV: false, brightness: 100, contrast: 100, gray: false });
+        addItems.push({ file, rows: orig, img, url, crop: null, patches: [], rot: 0, flipH: false, flipV: false, brightness: 100, contrast: 100, gray: false });
       } catch (err) {
         errors.push(rawFile.name + ' : ' + (err && err.message ? err.message : 'erreur inconnue'));
       }
@@ -2952,8 +3243,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const x = exifFromForm(parsed.f);
     const tiff = buildTiff(x.ifd0, x.exif, x.gps);
 
-    // Load web font once if stamp is enabled
-    if (parsed.f.stamp) {
+    // Load web font once if stamp or any text patch is enabled
+    const hasPatchText = addItems.some((it) => it.patches && it.patches.some((p) => (p.text || '').trim()));
+    if (parsed.f.stamp || hasPatchText) {
       await document.fonts.load('600 20px "Roboto Mono"').catch(() => {});
     }
 
@@ -2971,7 +3263,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         const sh = item.crop ? item.crop.h : os.h;
 
         const baseCanvas = document.createElement('canvas');
-        renderTransformed(item, baseCanvas, os.w, os.h);
+        const baseCtx = renderTransformed(item, baseCanvas, os.w, os.h);
+        applyPatches(baseCtx, os.w, os.h, item.patches, 1, false);
 
         const canvas = document.createElement('canvas');
         canvas.width = sw;
