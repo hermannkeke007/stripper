@@ -966,12 +966,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   <!-- CONVERT -->
   <section class="panel" id="panel-convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
     <h2 class="sec">Convertir des images</h2>
-    <p class="panel-lede">Convertit une ou plusieurs images (WebP, PNG, JPEG, HEIC) vers JPEG, PNG ou WebP, directement dans votre navigateur. Les originaux ne sont pas modifiés.</p>
+    <p class="panel-lede">Convertit vos images (JPEG, PNG, WebP, AVIF, GIF, BMP, SVG, ICO, HEIC/HEIF, TIFF) vers JPEG, PNG, WebP, AVIF, BMP ou ICO, directement dans votre navigateur. Les originaux ne sont pas modifiés.</p>
 
     <div class="drop" id="dropConvert">
       <p>Glissez une ou plusieurs images ici, ou choisissez-les.</p>
       <button class="btn" id="pickConvert" type="button">Choisir des images</button>
-      <input id="fileConvert" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple>
+      <input id="fileConvert" type="file" accept="image/*,.heic,.heif,.avif,.jfif,.bmp,.gif,.svg,.ico,.tif,.tiff" multiple>
     </div>
 
     <div class="notice" id="errorConvert" hidden></div>
@@ -992,6 +992,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
             <option value="image/jpeg" selected>JPEG (.jpg)</option>
             <option value="image/png">PNG (.png)</option>
             <option value="image/webp">WebP (.webp)</option>
+            <option value="image/avif">AVIF (.avif)</option>
+            <option value="image/bmp">BMP (.bmp)</option>
+            <option value="image/x-icon">ICO (.ico, icône ≤ 256 px)</option>
           </select>
         </label>
         <label>Qualité JPEG / WebP (sans effet sur PNG)
@@ -1898,7 +1901,86 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     if (mime === 'image/jpeg') return '.jpg';
     if (mime === 'image/png') return '.png';
     if (mime === 'image/webp') return '.webp';
+    if (mime === 'image/avif') return '.avif';
+    if (mime === 'image/bmp') return '.bmp';
+    if (mime === 'image/x-icon') return '.ico';
     return fallbackExt;
+  }
+
+  function formatLabel(mime, name) {
+    if (mime && mime.startsWith('image/')) {
+      return mime.replace('image/', '').replace('x-icon', 'ico').replace('svg+xml', 'svg').toUpperCase();
+    }
+    const m = (name || '').match(/\.([A-Za-z0-9]+)$/);
+    return m ? m[1].toUpperCase() : 'IMG';
+  }
+
+  const ANY_IMG_EXT = /\.(jpe?g|jfif|png|webp|avif|gif|bmp|ico|svg|heic|heif|tiff?)$/i;
+  const isAnyImage = (file) => (file.type && file.type.startsWith('image/')) || ANY_IMG_EXT.test(file.name || '');
+
+  // Pure-JS 24-bit uncompressed BMP encoder (works on every browser).
+  function canvasToBmpBlob(canvas) {
+    const w = canvas.width, h = canvas.height;
+    const data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    const rowSize = Math.floor((24 * w + 31) / 32) * 4;
+    const imgSize = rowSize * h;
+    const buf = new ArrayBuffer(54 + imgSize);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    // BITMAPFILEHEADER
+    dv.setUint8(0, 0x42); dv.setUint8(1, 0x4D); // 'BM'
+    dv.setUint32(2, 54 + imgSize, true);
+    dv.setUint32(10, 54, true);
+    // BITMAPINFOHEADER
+    dv.setUint32(14, 40, true);
+    dv.setInt32(18, w, true);
+    dv.setInt32(22, h, true);
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 24, true);
+    dv.setUint32(34, imgSize, true);
+    for (let y = 0; y < h; y++) {
+      const srcY = h - 1 - y; // bottom-up rows
+      let dst = 54 + y * rowSize;
+      for (let x = 0; x < w; x++) {
+        const p = (srcY * w + x) * 4;
+        u8[dst++] = data[p + 2]; // B
+        u8[dst++] = data[p + 1]; // G
+        u8[dst++] = data[p];     // R
+      }
+    }
+    return new Blob([buf], { type: 'image/bmp' });
+  }
+
+  // Pure-JS PNG-in-ICO encoder (resized to max 256×256, works on every browser).
+  async function canvasToIcoBlob(canvas) {
+    const max = 256;
+    let w = canvas.width, h = canvas.height;
+    let src = canvas;
+    if (w > max || h > max) {
+      const s = max / Math.max(w, h);
+      w = Math.max(1, Math.round(w * s));
+      h = Math.max(1, Math.round(h * s));
+      src = document.createElement('canvas');
+      src.width = w; src.height = h;
+      src.getContext('2d').drawImage(canvas, 0, 0, w, h);
+    }
+    const pngBlob = await new Promise((res) => src.toBlob(res, 'image/png'));
+    if (!pngBlob) throw new Error('création ICO impossible');
+    const png = new Uint8Array(await pngBlob.arrayBuffer());
+    const buf = new ArrayBuffer(22 + png.length);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    dv.setUint16(0, 0, true); // reserved
+    dv.setUint16(2, 1, true); // type = icon
+    dv.setUint16(4, 1, true); // count = 1
+    dv.setUint8(6, w >= 256 ? 0 : w);
+    dv.setUint8(7, h >= 256 ? 0 : h);
+    dv.setUint16(10, 1, true);  // color planes
+    dv.setUint16(12, 32, true); // bits per pixel
+    dv.setUint32(14, png.length, true);
+    dv.setUint32(18, 22, true); // offset
+    u8.set(png, 22);
+    return new Blob([buf], { type: 'image/x-icon' });
   }
 
   async function processStripItem(item, shouldLog) {
@@ -3966,8 +4048,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       }
       try {
         const file = await prepareFile(rawFile);
-        if (!TYPES.includes(file.type)) {
-          errors.push(rawFile.name + ' : format non pris en charge (JPEG, PNG, WebP ou HEIC).');
+        if (!isAnyImage(file)) {
+          errors.push(rawFile.name + ' : ce fichier ne semble pas être une image reconnue.');
           continue;
         }
         const url = URL.createObjectURL(file);
@@ -3975,10 +4057,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         img.src = url;
         try {
           await img.decode();
-          checkImagePixels(img.naturalWidth, img.naturalHeight);
+          const iw = img.naturalWidth || 1024;
+          const ih = img.naturalHeight || 1024;
+          checkImagePixels(iw, ih);
         } catch (decErr) {
           URL.revokeObjectURL(url);
-          throw decErr;
+          throw new Error('format non décodable par ce navigateur (' + rawFile.name + ')');
         }
         editItems.push({ file, img, url, crop: null, pixels: [], rot: 0, flipH: false, flipV: false, brightness: 100, contrast: 100, gray: false });
       } catch (err) {
@@ -4202,13 +4286,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     }
     queue.hidden = false;
     $('convQueueCount').textContent = convItems.length + (convItems.length > 1 ? ' images' : ' image');
-    const fmtLabel = ($('convFormat').value || 'image/jpeg').replace('image/', '').toUpperCase();
+    const fmtLabel = formatLabel($('convFormat').value || 'image/jpeg');
     $('convSubmitBtn').textContent = convItems.length > 1
       ? 'Convertir les ' + convItems.length + ' images en ' + fmtLabel
       : 'Convertir en ' + fmtLabel;
 
     convItems.forEach((it, idx) => {
-      const srcTag = it.file.type.replace('image/', '').toUpperCase();
+      const srcTag = formatLabel(it.file.type, it.file.name);
       const card = el('div', { class: 'thumb-item', role: 'listitem' }, [
         el('img', { src: it.url, alt: it.file.name }),
         el('span', { class: 't-badge', text: srcTag }),
@@ -4251,8 +4335,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       }
       try {
         const file = await prepareFile(rawFile);
-        if (!TYPES.includes(file.type)) {
-          errors.push(rawFile.name + ' : format non pris en charge (JPEG, PNG, WebP ou HEIC).');
+        if (!isAnyImage(file)) {
+          errors.push(rawFile.name + ' : ce fichier ne semble pas être une image reconnue.');
           continue;
         }
         const url = URL.createObjectURL(file);
@@ -4260,10 +4344,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         img.src = url;
         try {
           await img.decode();
-          checkImagePixels(img.naturalWidth, img.naturalHeight);
+          const iw = img.naturalWidth || 1024;
+          const ih = img.naturalHeight || 1024;
+          checkImagePixels(iw, ih);
         } catch (decErr) {
           URL.revokeObjectURL(url);
-          throw decErr;
+          throw new Error('format non décodable par ce navigateur (' + rawFile.name + ')');
         }
         convItems.push({ file, img, url });
       } catch (err) {
@@ -4290,12 +4376,12 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const maxSide = Number($('convMaxSize').value) || 0;
     const bgHex = $('convBg').value || '#ffffff';
     const ext = extForMime(outMime, '.jpg');
-    const outLabel = outMime.replace('image/', '').toUpperCase();
+    const outLabel = formatLabel(outMime);
 
     try {
       for (const item of convItems) {
-        let w = item.img.naturalWidth;
-        let h = item.img.naturalHeight;
+        let w = item.img.naturalWidth || 1024;
+        let h = item.img.naturalHeight || 1024;
         if (maxSide > 0 && Math.max(w, h) > maxSide) {
           const s = maxSide / Math.max(w, h);
           w = Math.max(1, Math.round(w * s));
@@ -4305,14 +4391,24 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d');
-        if (outMime === 'image/jpeg') {
+        if (outMime === 'image/jpeg' || outMime === 'image/bmp') {
           ctx.fillStyle = bgHex;
           ctx.fillRect(0, 0, w, h);
         }
         ctx.drawImage(item.img, 0, 0, w, h);
 
-        const blob = await new Promise((res) => canvas.toBlob(res, outMime, q));
-        if (!blob) throw new Error('conversion impossible (' + item.file.name + ')');
+        let blob;
+        if (outMime === 'image/bmp') {
+          blob = canvasToBmpBlob(canvas);
+        } else if (outMime === 'image/x-icon') {
+          blob = await canvasToIcoBlob(canvas);
+        } else {
+          blob = await new Promise((res) => canvas.toBlob(res, outMime, q));
+          if (!blob) throw new Error('conversion en ' + outLabel + ' non prise en charge par ce navigateur (' + item.file.name + ')');
+          if (outMime === 'image/avif' && blob.type !== 'image/avif') {
+            throw new Error('votre navigateur ne sait pas encore encoder en AVIF (essayez WebP ou JPEG)');
+          }
+        }
         const outUrl = trackConvOut(blob);
         const outBytes = new Uint8Array(await blob.arrayBuffer());
         const outHash = await sha256Hex(outBytes);
@@ -4320,8 +4416,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         const base = item.file.name.replace(/\.[^.]+$/, '');
         const suggestedBase = base;
 
+        const srcLabel = formatLabel(item.file.type, item.file.name);
         const facts = el('ul', { class: 'facts' });
-        factRow(facts, 'Conversion', item.file.type.replace('image/', '').toUpperCase() + ' → ' + outLabel);
+        factRow(facts, 'Conversion', srcLabel + ' → ' + outLabel);
         factRow(facts, 'Dimensions', w + ' × ' + h + ' px');
         factRow(facts, 'Taille', fmtBytes(item.file.size) + ' → ' + fmtBytes(blob.size));
 
