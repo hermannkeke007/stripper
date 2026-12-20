@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none';">
 <meta name="theme-color" content="#0b5f7a">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -871,6 +871,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   const HEIC_SRI = 'sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL';
   const MAX_FILE_BYTES = 50 * 1024 * 1024;
   const MAX_PIXELS = 60000000;
+  const MAX_BATCH_FILES = 30;
   let heicLoading = null;
   const isHeic = (file) => /heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name);
 
@@ -1159,8 +1160,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     try {
       const ds = new DecompressionStream('deflate');
       const writer = ds.writable.getWriter();
-      writer.write(compressed);
-      writer.close();
+      writer.write(compressed).catch(() => {});
+      writer.close().catch(() => {});
       const reader = ds.readable.getReader();
       const chunks = [];
       let total = 0;
@@ -1313,6 +1314,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
             q += 2;
             let firstOff = 0, firstLen = 0;
             for (let e = 0; e < extCount && q < box.end; e++) {
+              if (!idxSize && !offSize && !lenSize) break;
               q += idxSize;
               const eo = offSize ? readUint(q, offSize) : 0; q += offSize;
               const elen = lenSize ? readUint(q, lenSize) : 0; q += lenSize;
@@ -1851,6 +1853,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const hadItems = stripItems.length > 0;
 
     for (const rawFile of files) {
+      if (stripItems.length >= MAX_BATCH_FILES) {
+        errors.push('Limite de ' + MAX_BATCH_FILES + ' images atteinte pour préserver la mémoire du navigateur.');
+        break;
+      }
       try {
         const file = await prepareFile(rawFile);
         if (!TYPES.includes(file.type)) {
@@ -2684,6 +2690,10 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const errors = [];
 
     for (const rawFile of files) {
+      if (addItems.length >= MAX_BATCH_FILES) {
+        errors.push('Limite de ' + MAX_BATCH_FILES + ' photos atteinte pour préserver la mémoire du navigateur.');
+        break;
+      }
       try {
         const file = await prepareFile(rawFile);
         if (!['image/jpeg', 'image/png'].includes(file.type)) {
