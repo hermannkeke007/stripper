@@ -498,6 +498,65 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   color: var(--accent);
   overflow-wrap: anywhere;
 }
+.copy-inline {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+.compare-box {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+}
+.compare-stage {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.compare-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+.compare-after {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 50%);
+}
+.compare-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.compare-labels {
+  display: flex;
+  justify-content: space-between;
+  max-width: 640px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.gps-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -593,8 +652,19 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <label for="stripQuality" class="count">Qualité JPEG / WebP :</label>
         <span class="range-row" style="min-width:180px;max-width:260px;flex:1 1 180px"><input id="stripQuality" type="range" min="70" max="98" step="2" value="92" aria-describedby="stripQualityOut"><output id="stripQualityOut" for="stripQuality">92 %</output></span>
       </div>
+      <div class="compare-box" id="compareBox" hidden>
+        <div class="compare-labels"><span>Original</span><span>Copie traitée</span></div>
+        <div class="compare-stage">
+          <img id="cmpBefore" alt="Avant">
+          <img id="cmpAfter" class="compare-after" alt="Après">
+          <div id="cmpLine" class="compare-line"></div>
+        </div>
+        <label class="count" for="cmpRange">Curseur avant / après</label>
+        <input id="cmpRange" type="range" min="0" max="100" value="50" style="max-width:640px;accent-color:var(--accent)">
+      </div>
       <div class="actions">
         <a class="btn" id="download" href="#" download>Télécharger la copie propre</a>
+        <button class="btn ghost" id="stripShare" type="button" hidden>Partager</button>
         <div class="namebox"><input id="outBase" type="text" maxlength="100" aria-label="Nom du fichier"><span class="name" id="outExt"></span></div>
       </div>
       <p class="hint">Si le téléchargement est bloqué dans cet aperçu, faites un clic droit sur l'image de droite, puis « Enregistrer l'image sous ».</p>
@@ -653,7 +723,11 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         <label>Latitude (ex. 5.35300) <input id="fLat" type="text" inputmode="text" enterkeyhint="next" autocomplete="off" spellcheck="false" placeholder="5.35300"></label>
         <label>Longitude (ex. -4.02377) <input id="fLon" type="text" inputmode="text" enterkeyhint="next" autocomplete="off" spellcheck="false" placeholder="-4.02377"></label>
         <label>Altitude (m) <input id="fAlt" type="text" inputmode="text" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
-        <p class="hint" style="grid-column: 1 / -1">Le signe <strong>-</strong> marque l’ouest (longitude) et le sud (latitude). À Abidjan, la longitude est négative : tapez-la avec le <strong>-</strong>, sur la page des symboles du clavier si besoin.</p>
+        <div class="gps-tools">
+          <button class="btn ghost" id="btnMyPos" type="button">Ma position GPS</button>
+          <span class="count" id="gpsStatus" role="status" aria-live="polite"></span>
+        </div>
+        <p class="hint" style="grid-column: 1 / -1">Le signe <strong>-</strong> marque l’ouest (longitude) et le sud (latitude). Vous pouvez aussi coller une paire (<code>5.353, -4.02377</code>), un format DMS (<code>5°21'10.8"N 4°01'25.6"W</code>) ou un lien Google Maps / OpenStreetMap dans le champ Latitude.</p>
       </fieldset>
       <fieldset class="fields">
         <legend>Appareil et auteur</legend>
@@ -700,6 +774,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   <details class="journal" id="journal">
     <summary class="sec" id="journalTitle">Journal des actions</summary>
     <p class="panel-lede">Extractions, suppressions et ajouts faits dans ce navigateur, avec les empreintes SHA-256 des fichiers. Les images elles-mêmes ne sont pas conservées.</p>
+    <label class="check" style="margin-bottom:10px;display:inline-flex;align-items:center;gap:8px;font-size:13.5px"><input id="journalEnabled" type="checkbox" checked> Enregistrer l’historique dans ce navigateur</label>
     <div class="actions">
       <button class="btn ghost" id="journalExport" type="button">Exporter le journal (JSON)</button>
       <button class="btn ghost" id="journalClear" type="button">Vider le journal</button>
@@ -1083,6 +1158,207 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     }
   }
 
+  const MAX_INFLATE_BYTES = 1024 * 1024;
+
+  async function inflateBytes(compressed) {
+    if (typeof DecompressionStream === 'undefined') return null;
+    try {
+      const ds = new DecompressionStream('deflate');
+      const writer = ds.writable.getWriter();
+      writer.write(compressed);
+      writer.close();
+      const reader = ds.readable.getReader();
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_INFLATE_BYTES) {
+          reader.cancel().catch(() => {});
+          return '(compressé, trop volumineux pour être affiché)';
+        }
+        chunks.push(value);
+      }
+      const out = new Uint8Array(total);
+      let off = 0;
+      chunks.forEach((c) => { out.set(c, off); off += c.byteLength; });
+      return utf8(out);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Decodes compressed PNG zTXt/iTXt chunks natively after initial sync parse.
+  async function decodeCompressedPngRows(b, rows) {
+    if (typeof DecompressionStream === 'undefined') return;
+    let i = 8;
+    const pending = [];
+    while (i + 8 <= b.length) {
+      const len = u32be(b, i);
+      const type = latin(b.subarray(i + 4, i + 8));
+      const data = b.subarray(i + 8, i + 8 + len);
+      if (type === 'IEND') break;
+      if (type === 'zTXt') {
+        const z = data.indexOf(0);
+        if (z > 0 && z + 2 <= data.length) {
+          const key = latin(data.subarray(0, z));
+          const comp = data.subarray(z + 2);
+          pending.push({ key, comp });
+        }
+      } else if (type === 'iTXt') {
+        const z = data.indexOf(0);
+        if (z > 0 && z + 3 <= data.length && data[z + 1] === 1) {
+          const key = latin(data.subarray(0, z));
+          let p = data.indexOf(0, z + 3) + 1;
+          p = data.indexOf(0, p) + 1;
+          if (p > 0 && p < data.length) pending.push({ key, comp: data.subarray(p) });
+        }
+      }
+      i += 12 + len;
+    }
+    for (const item of pending) {
+      const text = await inflateBytes(item.comp);
+      if (!text) continue;
+      const target = rows.find((r) => r.group === 'Texte PNG' && r.name === item.key && r.value.startsWith('(compressé'));
+      if (target) target.value = text.slice(0, 4000);
+    }
+  }
+
+  // Minimal ISOBMFF (HEIC/HEIF) metadata box reader: extracts raw EXIF and XMP before conversion.
+  function readHeicMetadata(b) {
+    const rows = [];
+    const blocks = [];
+    if (!b || b.length < 16) return { rows, blocks };
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const boxType = (off) => latin(b.subarray(off + 4, off + 8));
+    const readBox = (off, end) => {
+      if (off + 8 > end) return null;
+      let size = dv.getUint32(off, false);
+      let hdr = 8;
+      if (size === 1) {
+        if (off + 16 > end) return null;
+        const hi = dv.getUint32(off + 8, false);
+        const lo = dv.getUint32(off + 12, false);
+        size = hi * 4294967296 + lo;
+        hdr = 16;
+      } else if (size === 0) {
+        size = end - off;
+      }
+      if (size < hdr || off + size > end) return null;
+      return { type: boxType(off), start: off + hdr, end: off + size, next: off + size };
+    };
+    const readUint = (off, n) => {
+      let v = 0;
+      for (let i = 0; i < n; i++) v = v * 256 + (b[off + i] || 0);
+      return v;
+    };
+    const cstr = (off, end) => {
+      let z = off;
+      while (z < end && b[z] !== 0) z++;
+      return { text: latin(b.subarray(off, z)), next: Math.min(end, z + 1) };
+    };
+
+    try {
+      let metaBox = null;
+      for (let p = 0; p < b.length; ) {
+        const box = readBox(p, b.length);
+        if (!box) break;
+        if (box.type === 'meta') { metaBox = box; break; }
+        p = box.next;
+      }
+      if (!metaBox || metaBox.start + 4 > metaBox.end) return { rows, blocks };
+
+      const items = new Map(); // id -> { type, contentType }
+      const locs = new Map();  // id -> { construction, baseOffset, extentOffset, extentLen }
+      let idatStart = 0, idatEnd = 0;
+
+      for (let p = metaBox.start + 4; p < metaBox.end; ) {
+        const box = readBox(p, metaBox.end);
+        if (!box) break;
+        if (box.type === 'idat') {
+          idatStart = box.start;
+          idatEnd = box.end;
+        } else if (box.type === 'iinf' && box.start + 6 <= box.end) {
+          const ver = b[box.start];
+          const count = ver === 0 ? dv.getUint16(box.start + 4, false) : dv.getUint32(box.start + 4, false);
+          let q = box.start + (ver === 0 ? 6 : 8);
+          for (let k = 0; k < Math.min(count, 4096) && q < box.end; k++) {
+            const infe = readBox(q, box.end);
+            if (!infe) break;
+            if (infe.type === 'infe' && infe.start + 4 <= infe.end) {
+              const iv = b[infe.start];
+              if (iv >= 2 && infe.start + 12 <= infe.end) {
+                const id = iv === 2 ? dv.getUint16(infe.start + 4, false) : dv.getUint32(infe.start + 4, false);
+                const tOff = infe.start + (iv === 2 ? 8 : 10);
+                const itype = latin(b.subarray(tOff, tOff + 4));
+                const nameRes = cstr(tOff + 4, infe.end);
+                const ct = itype === 'mime' ? cstr(nameRes.next, infe.end).text : '';
+                items.set(id, { type: itype, contentType: ct });
+              }
+            }
+            q = infe.next;
+          }
+        } else if (box.type === 'iloc' && box.start + 8 <= box.end) {
+          const ver = b[box.start];
+          const s0 = b[box.start + 4], s1 = b[box.start + 5];
+          const offSize = s0 >> 4, lenSize = s0 & 0xF;
+          const baseSize = s1 >> 4, idxSize = (ver === 1 || ver === 2) ? (s1 & 0xF) : 0;
+          const countOff = box.start + 6;
+          const count = ver < 2 ? dv.getUint16(countOff, false) : dv.getUint32(countOff, false);
+          let q = countOff + (ver < 2 ? 2 : 4);
+          for (let k = 0; k < Math.min(count, 4096) && q < box.end; k++) {
+            const id = ver < 2 ? dv.getUint16(q, false) : dv.getUint32(q, false);
+            q += ver < 2 ? 2 : 4;
+            let construction = 0;
+            if (ver === 1 || ver === 2) { construction = b[q + 1] & 0xF; q += 2; }
+            q += 2; // data_reference_index
+            const baseOffset = baseSize ? readUint(q, baseSize) : 0;
+            q += baseSize;
+            const extCount = dv.getUint16(q, false);
+            q += 2;
+            let firstOff = 0, firstLen = 0;
+            for (let e = 0; e < extCount && q < box.end; e++) {
+              q += idxSize;
+              const eo = offSize ? readUint(q, offSize) : 0; q += offSize;
+              const elen = lenSize ? readUint(q, lenSize) : 0; q += lenSize;
+              if (e === 0) { firstOff = eo; firstLen = elen; }
+            }
+            if (extCount > 0) locs.set(id, { construction, baseOffset, extentOffset: firstOff, extentLen: firstLen });
+          }
+        }
+        p = box.next;
+      }
+
+      const sliceItem = (loc) => {
+        if (!loc || !loc.extentLen) return null;
+        if (loc.construction === 0) {
+          const s = loc.baseOffset + loc.extentOffset;
+          if (s >= 0 && s + loc.extentLen <= b.length) return b.subarray(s, s + loc.extentLen);
+        } else if (loc.construction === 1 && idatStart) {
+          const s = idatStart + loc.baseOffset + loc.extentOffset;
+          if (s >= idatStart && s + loc.extentLen <= idatEnd) return b.subarray(s, s + loc.extentLen);
+        }
+        return null;
+      };
+
+      items.forEach((info, id) => {
+        const data = sliceItem(locs.get(id));
+        if (!data || data.length < 8) return;
+        if (info.type === 'Exif') {
+          const tiffOff = dv.getUint32(data.byteOffset - b.byteOffset, false);
+          const start = tiffOff >= 0 && tiffOff + 8 <= data.length ? tiffOff + 4 : 0;
+          const t = data.subarray(start);
+          const head = latin(t.subarray(0, 6));
+          rows.push(...readTiff(head === 'Exif\u0000\u0000' ? t.subarray(6) : t));
+        } else if (info.type === 'mime' && /rdf\+xml|xmp/i.test(info.contentType)) {
+          readXmp(data, rows, blocks);
+        }
+      });
+    } catch (e) { /* malformed HEIC box: return whatever was extracted */ }
+    return { rows, blocks };
+  }
+
   function readMetadata(b, type) {
     const rows = [];
     const blocks = [];
@@ -1147,6 +1423,19 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         const dd = el('dd');
         if (r.href) dd.append(el('a', { href: r.href, target: '_blank', rel: 'noopener noreferrer', text: r.value }));
         else dd.textContent = r.value;
+        if (r.name === 'Coordonnées (décimales)') {
+          const copyBtn = el('button', { class: 'btn ghost copy-inline', type: 'button', text: 'Copier' });
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(r.value);
+              copyBtn.textContent = 'Copié';
+            } catch (e) {
+              copyBtn.textContent = 'Refusé';
+            }
+            setTimeout(() => { copyBtn.textContent = 'Copier'; }, 1500);
+          });
+          dd.append(copyBtn);
+        }
         return el('div', { 'data-s': (r.group + ' ' + r.name + ' ' + r.value).toLowerCase() },
           [el('dt', null, [document.createTextNode(r.name), ...(isSensitive(r) ? [el('span', { class: 'pill', text: 'Sensible' })] : [])]), dd]);
       });
@@ -1225,6 +1514,22 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   async function handleExtract(file) {
     hideError('Extract');
     try {
+      checkFileSize(file);
+      const rawBuf = new Uint8Array(await file.arrayBuffer());
+      if (isHeic(file)) {
+        const heicMeta = readHeicMetadata(rawBuf);
+        if (heicMeta.rows.length || heicMeta.blocks.length) {
+          lastFileName = file.name;
+          $('extractFile').textContent = file.name + ' · ' + fmtBytes(file.size) + ' (lecture native HEIC)';
+          const hash = await sha256Hex(rawBuf);
+          showHash('extractHash', 'Fichier', hash);
+          logAction({ action: 'Extraction', fichier: file.name, detail: 'SHA-256 ' + hash + ' · lecture native HEIC' });
+          renderMetadata(heicMeta);
+          $('extractResult').hidden = false;
+          if ($('extractResult').scrollIntoView) $('extractResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+      }
       file = await prepareFile(file);
       if (!TYPES.includes(file.type)) return showError('Extract', 'Format non pris en charge. Utilisez un fichier JPEG, PNG, WebP ou HEIC.');
       lastFileName = file.name;
@@ -1233,7 +1538,9 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       const hash = await sha256Hex(buf);
       showHash('extractHash', 'Fichier', hash);
       logAction({ action: 'Extraction', fichier: file.name, detail: 'SHA-256 ' + hash });
-      renderMetadata(readMetadata(buf, file.type));
+      const meta = readMetadata(buf, file.type);
+      if (file.type === 'image/png') await decodeCompressedPngRows(buf, meta.rows);
+      renderMetadata(meta);
       $('extractResult').hidden = false;
       if ($('extractResult').scrollIntoView) $('extractResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
@@ -1390,6 +1697,26 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       const dl = $('download');
       dl.href = outUrl;
       setName('out', base + '_sans_metadonnees', ext, 'download');
+
+      // Before / after comparator slider
+      $('cmpBefore').src = srcUrl;
+      $('cmpAfter').src = outUrl;
+      $('cmpRange').value = '50';
+      $('cmpAfter').style.clipPath = 'inset(0 0 0 50%)';
+      $('cmpLine').style.left = '50%';
+      $('compareBox').hidden = false;
+
+      // Mobile / Web Share button
+      const shareBtn = $('stripShare');
+      const shareName = sanitizeName($('outBase').value) + ext;
+      const shareFile = new File([outBlob], shareName, { type: file.type });
+      if (canShareFile(shareFile)) {
+        shareBtn.hidden = false;
+        shareBtn.onclick = () => shareBlob(outBlob, sanitizeName($('outBase').value) + ext, file.type);
+      } else {
+        shareBtn.hidden = true;
+      }
+
       $('stripResult').hidden = false;
       logAction({
         action: 'Suppression',
@@ -1565,15 +1892,28 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   /* ---------- Journal: what was done, kept in this browser ---------- */
 
   const LOG_KEY = 'metadata-stripper:journal';
+  const LOG_ENABLED_KEY = 'metadata-stripper:journal-enabled';
   let journal = [];
+  let journalEnabled = true;
 
   function loadJournal() {
+    try {
+      const saved = localStorage.getItem(LOG_ENABLED_KEY);
+      journalEnabled = saved === null ? true : saved === '1';
+    } catch (e) { journalEnabled = true; }
+    $('journalEnabled').checked = journalEnabled;
     try { journal = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (e) { journal = []; }
     if (!Array.isArray(journal)) journal = [];
     renderJournal();
   }
 
+  function setJournalEnabled(on) {
+    journalEnabled = Boolean(on);
+    try { localStorage.setItem(LOG_ENABLED_KEY, journalEnabled ? '1' : '0'); } catch (e) { /* storage blocked */ }
+  }
+
   function logAction(entry) {
+    if (!journalEnabled) return;
     journal.unshift(Object.assign({ quand: new Date().toISOString() }, entry));
     journal = journal.slice(0, 200);
     try { localStorage.setItem(LOG_KEY, JSON.stringify(journal)); } catch (e) { /* storage blocked: kept for this visit */ }
@@ -2262,7 +2602,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
 
         const cleanBytes = new Uint8Array(await clean.arrayBuffer());
         const out = isPng ? injectExifPng(cleanBytes, tiff) : injectExif(cleanBytes, tiff);
-        const outUrl = trackAddOut(new Blob([out], { type: mime }));
+        const outBlob = new Blob([out], { type: mime });
+        const outUrl = trackAddOut(outBlob);
         const outHash = await sha256Hex(out);
 
         const base = item.file.name.replace(/\.[^.]+$/, '');
@@ -2280,6 +2621,14 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
         nameInput.addEventListener('input', () => { dl.download = sanitizeName(nameInput.value) + ext; });
         downloadLinks.push(dl);
 
+        const shareBtn = el('button', { class: 'btn ghost', type: 'button', text: 'Partager' });
+        const testFile = new File([outBlob], sanitizeName(suggestedBase) + ext, { type: mime });
+        if (canShareFile(testFile)) {
+          shareBtn.addEventListener('click', () => shareBlob(outBlob, sanitizeName(nameInput.value) + ext, mime));
+        } else {
+          shareBtn.hidden = true;
+        }
+
         const hashEl = el('p', { class: 'hash', text: 'Copie · SHA-256 ' + shortHash(outHash), title: outHash });
 
         const card = el('article', { class: 'batch-card' }, [
@@ -2294,6 +2643,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           hashEl,
           el('div', { class: 'actions', style: 'margin-top:0' }, [
             dl,
+            shareBtn,
             el('div', { class: 'namebox' }, [nameInput, el('span', { class: 'name', text: ext })])
           ])
         ]);
@@ -2353,6 +2703,87 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       ...list.map((w) => el('p', { text: w })),
       el('p', { class: 'sens-hint', text: 'Vérifiez ces valeurs avant de partager la copie.' })
     ]));
+  }
+
+  /* ---------- Share API & Smart GPS helpers ---------- */
+
+  function canShareFile(file) {
+    try {
+      return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+    } catch (e) { return false; }
+  }
+
+  async function shareBlob(blob, filename, mime) {
+    try {
+      const file = new File([blob], filename, { type: mime });
+      await navigator.share({ files: [file], title: filename });
+    } catch (e) { /* cancelled by user or unsupported */ }
+  }
+
+  function dmsToDec(d, m, s, ref) {
+    const val = Math.abs(Number(d)) + Number(m) / 60 + Number(s) / 3600;
+    return /[SWO]/i.test(ref || '') ? -val : val;
+  }
+
+  function parseGpsPair(text) {
+    const raw = (text || '').trim();
+    if (!raw) return null;
+    // Google Maps @lat,lon or q=lat,lon or ll=lat,lon
+    let m = raw.match(/@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/)
+      || raw.match(/[?&](?:q|ll|query)=(-?\d+(?:\.\d+)?)\s*(?:,|%2C)\s*(-?\d+(?:\.\d+)?)/i);
+    if (m) return { lat: Number(m[1]), lon: Number(m[2]) };
+    // OpenStreetMap mlat=..&mlon=..
+    const mlat = raw.match(/mlat=(-?\d+(?:\.\d+)?)/i);
+    const mlon = raw.match(/mlon=(-?\d+(?:\.\d+)?)/i);
+    if (mlat && mlon) return { lat: Number(mlat[1]), lon: Number(mlon[1]) };
+    // DMS pair e.g. 5°21'10.8"N 4°01'25.6"W
+    const dmsRe = /(\d+)\s*[°]\s*(\d+)\s*['′]\s*(\d+(?:[.,]\d+)?)\s*["″]?\s*([NSEWO])/gi;
+    const dms = [];
+    let dm;
+    while ((dm = dmsRe.exec(raw)) && dms.length < 2) {
+      dms.push(dmsToDec(dm[1], dm[2], dm[3].replace(',', '.'), dm[4]));
+    }
+    if (dms.length === 2) return { lat: dms[0], lon: dms[1] };
+    // Decimal pair separated by comma or semicolon/space (e.g. 5.353, -4.02377)
+    m = raw.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) return { lat: Number(m[1]), lon: Number(m[2]) };
+    return null;
+  }
+
+  function wireGpsTools() {
+    $('fLat').addEventListener('input', () => {
+      const pair = parseGpsPair($('fLat').value);
+      if (pair && isFinite(pair.lat) && isFinite(pair.lon) && Math.abs(pair.lat) <= 90 && Math.abs(pair.lon) <= 180) {
+        $('fLat').value = pair.lat.toFixed(6);
+        $('fLon').value = pair.lon.toFixed(6);
+        $('gpsStatus').textContent = 'Coordonnées reconnues';
+        updateStampPreview();
+      }
+    });
+    $('btnMyPos').addEventListener('click', () => {
+      const st = $('gpsStatus');
+      if (!navigator.geolocation) { st.textContent = 'Géolocalisation indisponible.'; return; }
+      st.textContent = 'Localisation en cours…';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          $('fLat').value = pos.coords.latitude.toFixed(6);
+          $('fLon').value = pos.coords.longitude.toFixed(6);
+          if (pos.coords.altitude != null && isFinite(pos.coords.altitude)) {
+            $('fAlt').value = String(Math.round(pos.coords.altitude));
+          }
+          st.textContent = 'Position récupérée (±' + Math.round(pos.coords.accuracy) + ' m)';
+          updateStampPreview();
+        },
+        () => { st.textContent = 'Position refusée ou indisponible.'; },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      );
+    });
+    $('cmpRange').addEventListener('input', () => {
+      const pct = Number($('cmpRange').value);
+      $('cmpAfter').style.clipPath = 'inset(0 0 0 ' + pct + '%)';
+      $('cmpLine').style.left = pct + '%';
+    });
+    $('journalEnabled').addEventListener('change', (e) => setJournalEnabled(e.target.checked));
   }
 
   /* ---------- Export (JSON) and remembered settings ---------- */
@@ -2461,6 +2892,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   loadJournal();
   wireZones();
   wireCrop();
+  wireGpsTools();
   $('journalExport').addEventListener('click', exportJournal);
   $('journalClear').addEventListener('click', clearJournal);
   // Service worker: offline use once the site is hosted over HTTPS (e.g. GitHub Pages).
