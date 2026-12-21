@@ -600,6 +600,25 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   font-size: 12px;
   color: var(--muted);
 }
+.progress-box {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+}
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg));
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
 .gps-tools {
   grid-column: 1 / -1;
   display: flex;
@@ -1015,6 +1034,13 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       </fieldset>
       <div class="actions">
         <button class="btn" id="convSubmitBtn" type="submit">Convertir</button>
+        <span class="count" id="convEstimate" role="status" aria-live="polite"></span>
+      </div>
+      <div class="progress-box" id="convProgress" hidden>
+        <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="convBarTrack">
+          <div class="progress-fill" id="convBarFill"></div>
+        </div>
+        <span class="count" id="convProgressText"></span>
       </div>
     </form>
 
@@ -4274,6 +4300,47 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
   function freeConvOutUrls() { convOutUrls.forEach((u) => URL.revokeObjectURL(u)); convOutUrls = []; }
   function trackConvOut(blob) { const u = URL.createObjectURL(blob); convOutUrls.push(u); return u; }
 
+  function fmtDuration(ms) {
+    const s = ms / 1000;
+    if (s < 1) return '< 1 s';
+    if (s < 60) return '~' + (s < 10 ? s.toFixed(1).replace('.', ',') : Math.round(s)) + ' s';
+    const m = Math.floor(s / 60);
+    const rem = Math.round(s % 60);
+    return '~' + m + ' min' + (rem > 0 ? ' ' + rem + ' s' : '');
+  }
+
+  function estimateConvertMs() {
+    const outMime = $('convFormat').value || 'image/jpeg';
+    const maxSide = Number($('convMaxSize').value) || 0;
+    // Rough encoding cost per megapixel (ms/MP) across desktop/mobile browsers
+    const perMp = {
+      'image/jpeg': 45,
+      'image/webp': 95,
+      'image/png': 110,
+      'image/avif': 650,
+      'image/bmp': 35,
+      'image/x-icon': 40
+    }[outMime] || 60;
+    let total = 0;
+    for (const it of convItems) {
+      let w = it.img.naturalWidth || 1024;
+      let h = it.img.naturalHeight || 1024;
+      if (maxSide > 0 && Math.max(w, h) > maxSide) {
+        const s = maxSide / Math.max(w, h);
+        w = Math.max(1, Math.round(w * s));
+        h = Math.max(1, Math.round(h * s));
+      }
+      const mp = Math.max(0.25, (w * h) / 1e6);
+      total += 50 + mp * perMp;
+    }
+    return total;
+  }
+
+  function updateConvertEstimate() {
+    if (!convItems.length) { $('convEstimate').textContent = ''; return; }
+    $('convEstimate').textContent = 'Durée estimée : ' + fmtDuration(estimateConvertMs());
+  }
+
   function renderConvQueue() {
     const queue = $('convQueue');
     const strip = $('convThumbStrip');
@@ -4282,6 +4349,8 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       queue.hidden = true;
       $('convForm').hidden = true;
       $('convResult').hidden = true;
+      $('convProgress').hidden = true;
+      $('convEstimate').textContent = '';
       return;
     }
     queue.hidden = false;
@@ -4290,6 +4359,7 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     $('convSubmitBtn').textContent = convItems.length > 1
       ? 'Convertir les ' + convItems.length + ' images en ' + fmtLabel
       : 'Convertir en ' + fmtLabel;
+    updateConvertEstimate();
 
     convItems.forEach((it, idx) => {
       const srcTag = formatLabel(it.file.type, it.file.name);
@@ -4378,8 +4448,25 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
     const ext = extForMime(outMime, '.jpg');
     const outLabel = formatLabel(outMime);
 
+    const submitBtn = $('convSubmitBtn');
+    const progBox = $('convProgress');
+    const barFill = $('convBarFill');
+    const barTrack = $('convBarTrack');
+    const progText = $('convProgressText');
+    const total = convItems.length;
+    const startedAt = performance.now();
+    const initialEstMs = estimateConvertMs();
+
+    submitBtn.disabled = true;
+    progBox.hidden = false;
+    barFill.style.width = '0%';
+    barTrack.setAttribute('aria-valuenow', '0');
+    progText.textContent = 'Préparation (0 / ' + total + ') · ' + fmtDuration(initialEstMs) + ' estimé';
+    await new Promise((r) => setTimeout(r, 0));
+
     try {
-      for (const item of convItems) {
+      for (let idx = 0; idx < total; idx++) {
+        const item = convItems[idx];
         let w = item.img.naturalWidth || 1024;
         let h = item.img.naturalHeight || 1024;
         if (maxSide > 0 && Math.max(w, h) > maxSide) {
@@ -4457,6 +4544,18 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
           fichier: item.file.name,
           detail: item.file.type.replace('image/', '').toUpperCase() + ' → ' + outLabel + ' · SHA-256 ' + outHash + ' · ' + w + '×' + h
         });
+
+        const done = idx + 1;
+        const pct = Math.round((done / total) * 100);
+        const elapsed = performance.now() - startedAt;
+        const avgPerItem = elapsed / done;
+        const remaining = avgPerItem * (total - done);
+        barFill.style.width = pct + '%';
+        barTrack.setAttribute('aria-valuenow', String(pct));
+        progText.textContent = done < total
+          ? 'Conversion ' + done + ' / ' + total + ' (' + pct + ' %) · ' + fmtDuration(remaining) + ' restantes'
+          : 'Terminé en ' + ((elapsed / 1000) < 1 ? '< 1 s' : (elapsed / 1000).toFixed(1).replace('.', ',') + ' s');
+        if (done < total) await new Promise((r) => setTimeout(r, 0));
       }
 
       $('convResultCount').textContent = downloadLinks.length + (downloadLinks.length > 1 ? ' fichiers convertis' : ' fichier converti');
@@ -4481,12 +4580,16 @@ h2.sec { font-weight: 600; letter-spacing: -0.005em; }
       $('convResult').hidden = false;
       if ($('convResult').scrollIntoView) $('convResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
+      progText.textContent = 'Conversion interrompue.';
       showError('Convert', 'Impossible de convertir les images : ' + (err && err.message ? err.message : 'erreur inconnue') + '.');
+    } finally {
+      submitBtn.disabled = false;
     }
   }
 
   function wireConvert() {
     $('convFormat').addEventListener('change', renderConvQueue);
+    $('convMaxSize').addEventListener('change', updateConvertEstimate);
     $('convQuality').addEventListener('input', () => { $('convQualityOut').textContent = $('convQuality').value + ' %'; });
     $('convClearAll').addEventListener('click', clearConvItems);
     $('convForm').addEventListener('submit', applyConvert);
